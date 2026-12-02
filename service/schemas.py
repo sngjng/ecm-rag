@@ -135,6 +135,8 @@ class ChatRequest(SearchRequest):
     # 대화형 후속 질문에서 직전 답변의 문서를 우선 검색한다. 하드 필터가 아니므로
     # 새 주제가 명확하면 전체 문서 검색 결과가 계속 상위에 올 수 있다.
     preferred_asset_ids: list[UUID] = Field(default_factory=list, max_length=5)
+    document_version_id: UUID | None = None
+    include_related_documents: bool = False
     # 문서 조회 화면에서만 true로 요청한다. 관계형 내용이 아니면 diagram은 null이다.
     include_diagram: bool = False
 

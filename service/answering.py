@@ -7,7 +7,7 @@ from typing import Any
 
 from service.config import get_settings
 from service.document_diagram import build_document_diagram, graph_context_text
-from service.llm import LlmGenerationError, generate_answer
+from service.llm import SYSTEM_PROMPT, LlmGenerationError, generate_answer
 from service.schemas import ChatRequest
 from service.search import search
 from service.repositories.knowledge_graph import fetch_subgraph
@@ -66,7 +66,7 @@ def answer_documents(request: ChatRequest) -> dict[str, Any]:
     llm_settings = settings.models.llm
     # LLM에 전달할 검색 근거 수를 모델 컨텍스트 정책보다 크게 허용하지 않는다. 외부
     # 호출자가 큰 limit를 보내도 context_top_k가 최종 상한으로 동작한다.
-    limit = request.limit or llm_settings.context_top_k
+    limit = min(request.limit or llm_settings.context_top_k, llm_settings.context_top_k)
     # search() 내부에서 질문 embedding 생성, PostgreSQL exact/FTS/pgvector 검색,
     # RRF 결합과 선택적 reranking이 순서대로 수행된다.
     results = search(
@@ -76,12 +76,15 @@ def answer_documents(request: ChatRequest) -> dict[str, Any]:
         vendor=request.vendor,
         product=request.product,
         include_obsolete=request.include_obsolete,
-        limit=min(limit, llm_settings.context_top_k),
+        limit=limit,
         preferred_asset_ids=request.preferred_asset_ids,
+        document_version_id=request.document_version_id,
     )
     if not results:
         return {
             "answer": (
+                "선택한 문서에서 질문과 관련된 근거를 찾지 못했습니다."
+                if request.document_version_id else
                 "등록된 문서에서 질문과 관련된 내용을 찾지 못했습니다. "
                 "본 서비스는 등록 문서와 관련된 질문에만 답변할 수 있습니다."
             ),
@@ -94,8 +97,23 @@ def answer_documents(request: ChatRequest) -> dict[str, Any]:
                 str(asset_id) for asset_id in request.preferred_asset_ids
             ],
         }
+    related_unavailable = False
+    related = []
+    if request.document_version_id and request.include_related_documents and limit >= 2:
+        reference_limit = min(2, limit // 2)
+        try:
+            related = search(
+                request.query, limit=reference_limit, exclude_asset_id=results[0]["asset_id"],
+            )
+        except Exception:
+            logger.exception("Related document search failed")
+            related_unavailable = True
+        results = [
+            *[dict(item, source_role="primary") for item in results[:limit - len(related)]],
+            *[dict(item, source_role="related") for item in related],
+        ]
     graph = {"entities": [], "relations": []}
-    if settings.graph_rag.enabled:
+    if settings.graph_rag.enabled and not request.document_version_id:
         graph = fetch_subgraph(
             [str(result["chunk_id"]) for result in results if result.get("chunk_id")],
             max_entities=settings.graph_rag.query_max_entities,
@@ -108,7 +126,20 @@ def answer_documents(request: ChatRequest) -> dict[str, Any]:
     # 검색 성공과 LLM 장애를 분리한다. LLM만 실패하면 HTTP 오류로 근거까지 버리지 않고
     # generation_status=unavailable과 검색 결과를 반환해 호출 시스템이 대체 표시할 수 있다.
     try:
-        answer = generate_answer(request.query, results, request.history)
+        if request.document_version_id:
+            answer = generate_answer(
+                request.query, results, request.history,
+                system_prompt=SYSTEM_PROMPT + "\n대화 이력은 후속 질문의 문맥에만 사용하세요. "
+                + (
+                    "선택 문서 근거를 중심으로 답하세요. 참고 문서는 필요한 보충 설명에만 사용하고, "
+                    "선택 문서의 내용과 별도로 구분해 해당 출처를 인용하세요. "
+                    "충돌하면 명시하고 참고 내용을 선택 문서의 사실로 바꾸지 마세요."
+                    if related else
+                    "사실과 출처는 이번 요청의 선택 문서 근거에서만 인용하세요."
+                ),
+            )
+        else:
+            answer = generate_answer(request.query, results, request.history)
         generation_status = "completed"
     except LlmGenerationError as exc:
         # provider 오설정이나 prompt 예산 검증처럼 HTTP 요청 전에 발생한 실패도 API
@@ -130,6 +161,10 @@ def answer_documents(request: ChatRequest) -> dict[str, Any]:
     ):
         diagram = build_document_diagram(graph)
     notices = []
+    if related_unavailable:
+        notice = "참고 문서를 조회하지 못해 선택한 문서의 근거로 답변했습니다."
+        notices.append(notice)
+        answer = f"{answer}\n\n{notice}"
     if _uses_decompiled_source(results):
         notices.append(DECOMPILED_LINE_NOTICE)
         # 브라우저와 단순 연동 시스템이 notices 필드를 별도로 표시하지 않아도 사용자가

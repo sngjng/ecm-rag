@@ -17,6 +17,14 @@ class LlmGenerationError(RuntimeError):
     """LLM 호출 또는 응답 검증에 실패했음을 나타낸다."""
 
 
+class LlmContextSizeError(LlmGenerationError):
+    """전체 입력을 유지하려면 요청을 더 작은 단위로 나눠야 한다."""
+
+
+class LlmOutputLimitError(LlmGenerationError):
+    """모델이 응답을 완성하기 전에 출력 토큰 한도에 도달했다."""
+
+
 SYSTEM_PROMPT = """당신은 사내 문서자산 질의응답 도우미입니다.
 반드시 제공된 검색 근거만 사용해 한국어로 명확하게 답변하세요.
 근거에 없는 내용은 추측하지 말고 '제공된 문서에서 확인할 수 없습니다'라고 말하세요.
@@ -33,10 +41,13 @@ def _chat_completions_url(base_url: str) -> str:
     return f"{normalized}/chat/completions"
 
 
-def _format_context(results: list[dict[str, Any]], max_characters: int) -> str:
+def _format_context(results: list[dict[str, Any]], max_characters: int | None) -> str:
     """검색 결과를 출처 번호가 붙은 제한된 LLM 문맥으로 변환한다."""
     blocks: list[str] = []
     used = 0
+    weights = [3 if item.get("source_role") == "primary" else 1 for item in results]
+    balance_sources = any(item.get("source_role") == "related" for item in results)
+    remaining_weight = sum(weights)
     for index, result in enumerate(results, start=1):
         page = result.get("page_start")
         if page and result.get("page_end") and result["page_end"] != page:
@@ -50,13 +61,20 @@ def _format_context(results: list[dict[str, Any]], max_characters: int) -> str:
             f"파일: {result.get('source_filename') or '파일명 없음'} / "
             f"버전: {result.get('version_label') or '-'} / {page_label}\n"
         )
+        if role := result.get("source_role"):
+            header += "근거 구분: 참고 문서\n" if role == "related" else "근거 구분: 선택 문서\n"
         body_parts = [str(result.get("content") or "")]
         body_parts.extend(str(item) for item in result.get("neighbor_context") or [])
         block = header + "본문:\n" + "\n".join(body_parts).strip()
-        remaining = max_characters - used
-        if remaining <= 0:
-            break
-        block = block[:remaining]
+        if max_characters is not None:
+            remaining = max_characters - used
+            if remaining <= 0:
+                break
+            if balance_sources:
+                weight = weights[index - 1]
+                remaining = remaining * weight // remaining_weight
+                remaining_weight -= weight
+            block = block[:remaining]
         blocks.append(block)
         used += len(block)
     return "\n\n---\n\n".join(blocks)
@@ -92,6 +110,7 @@ def _build_messages(
     include_history: bool = True,
     system_prompt: str = SYSTEM_PROMPT,
     additional_fixed_characters: int = 0,
+    require_full_context: bool = False,
 ) -> tuple[list[dict[str, str]], dict[str, int]]:
     """모델 context window 안에서 대화 이력과 검색 근거의 문자 예산을 계산한다.
 
@@ -134,7 +153,9 @@ def _build_messages(
         context_limit if context_limit is not None else settings.max_context_characters,
         max(0, remaining - history_characters),
     )
-    context = _format_context(results, context_budget)
+    context = _format_context(results, None if require_full_context else context_budget)
+    if require_full_context and len(context) > context_budget:
+        raise LlmContextSizeError("전체 입력이 모델 문맥 한도를 초과했습니다")
     messages: list[dict[str, str]] = [{"role": "system", "content": system_prompt}]
     messages.extend(history_messages)
     messages.append({
@@ -163,6 +184,7 @@ def generate_answer(
     history: list[ChatHistoryMessage],
     *,
     system_prompt: str = SYSTEM_PROMPT,
+    require_full_context: bool = False,
 ) -> str:
     """검색 결과와 최근 대화를 로컬 OpenAI 호환 LLM에 전달한다."""
     settings = get_settings().models.llm
@@ -172,7 +194,8 @@ def generate_answer(
         raise LlmGenerationError("LLM 서버 주소가 설정되지 않았습니다")
 
     messages, budget = _build_messages(
-        query, results, history, settings, system_prompt=system_prompt
+        query, results, history, settings, system_prompt=system_prompt,
+        require_full_context=require_full_context,
     )
     logger.info(
         "LLM request budget model=%s prompt_chars=%d context_chars=%d history_chars=%d",
@@ -219,6 +242,9 @@ def generate_answer(
                 )
                 continue
 
+            if require_full_context and _is_context_size_error(response):
+                raise LlmContextSizeError("전체 입력이 LLM 서버의 문맥 한도를 초과했습니다")
+
             if (
                 _is_context_size_error(response)
                 and not context_retry_used
@@ -263,10 +289,12 @@ def generate_answer(
             payload = response.json()
             break
         choice = payload["choices"][0]
+        finish_reason = str(choice.get("finish_reason") or "").lower()
+        if require_full_context and finish_reason in {"length", "max_tokens"}:
+            raise LlmOutputLimitError("요약이 모델 출력 한도를 초과했습니다")
         answer = choice["message"]["content"]
         if not isinstance(answer, str) or not answer.strip():
             raise KeyError("empty answer")
-        finish_reason = str(choice.get("finish_reason") or "").lower()
         continuation_count = 0
         while (
             finish_reason in {"length", "max_tokens"}

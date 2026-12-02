@@ -450,6 +450,24 @@
         overflow-wrap: anywhere;
       }
 
+      .message__summary h3 {
+        margin: 16px 0 5px;
+        font-size: 14px;
+      }
+
+      .message__summary p,
+      .message__summary ul {
+        margin: 0 0 8px;
+      }
+
+      .message__summary ul {
+        padding-inline-start: 20px;
+      }
+
+      .message__summary > :first-child {
+        margin-top: 0;
+      }
+
       .message--warning .message__bubble {
         border-color: #efc46d;
         background: #fff9ec;
@@ -646,20 +664,6 @@
         color: inherit;
         background: var(--surface);
         box-shadow: 0 10px 30px rgba(28, 39, 67, 0.045);
-        cursor: pointer;
-        text-decoration: none;
-        transition:
-          transform 0.18s ease,
-          border-color 0.18s ease,
-          box-shadow 0.18s ease;
-      }
-
-      .result-card:hover,
-      .result-card:focus-visible {
-        border-color: var(--primary);
-        outline: none;
-        box-shadow: 0 14px 34px rgba(68, 86, 232, 0.1);
-        transform: translateY(-2px);
       }
 
       .result-card__head {
@@ -1052,6 +1056,108 @@
         gap: 7px;
       }
 
+      .chat-history {
+        min-width: 0;
+        padding: 8px 0;
+        border-top: 1px solid var(--line);
+      }
+
+      .chat-history summary {
+        padding: 7px 10px;
+        color: var(--muted);
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+
+      .chat-history__list {
+        max-height: max(76px, calc(100dvh - 395px));
+        margin: 4px 0 0;
+        padding: 0;
+        list-style: none;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+      }
+
+      .chat-history__row {
+        display: flex;
+        align-items: center;
+        min-width: 0;
+        border-radius: 8px;
+      }
+
+      .chat-history__row:hover,
+      .chat-history__row:has([aria-current="true"]) {
+        background: var(--primary-soft);
+      }
+
+      .chat-history__button {
+        min-height: 34px;
+        padding: 6px 10px;
+        border: 0;
+        border-radius: 8px;
+        color: var(--text);
+        background: transparent;
+        font: inherit;
+        font-size: 12px;
+        text-align: left;
+        cursor: pointer;
+      }
+
+      .chat-history__new {
+        width: 100%;
+        margin-top: 3px;
+        border: 1px solid var(--line);
+        font-weight: 750;
+      }
+
+      .chat-history__new:hover {
+        background: var(--primary-soft);
+      }
+
+      .chat-history__open {
+        flex: 1;
+        min-width: 0;
+      }
+
+      .chat-history__title {
+        display: block;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .chat-history__date {
+        display: block;
+        margin-top: 2px;
+        color: var(--muted);
+        font-size: 11px;
+      }
+
+      .chat-history__delete {
+        flex: 0 0 30px;
+        padding: 0;
+        color: var(--muted);
+        font-size: 17px;
+        text-align: center;
+      }
+
+      .chat-history__delete:hover {
+        color: var(--danger);
+      }
+
+      .chat-history__button:disabled {
+        opacity: 0.6;
+        cursor: wait;
+      }
+
+      .chat-history__note {
+        margin: 7px 10px 0;
+        color: var(--muted);
+        font-size: 12px;
+        line-height: 1.5;
+      }
+
       .upload-link {
         width: 100%;
         min-height: 42px;
@@ -1190,6 +1296,50 @@
 
       .prompt-actions {
         padding: 5px 6px;
+      }
+
+      .document-scope {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px 12px;
+        margin: 3px 6px;
+        padding: 8px 10px;
+        border-radius: 10px;
+        background: var(--primary-soft);
+        font-size: 12px;
+      }
+
+      .document-scope strong {
+        flex: 1 1 180px;
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+
+      .document-scope label {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+      }
+
+      .document-action {
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+      }
+
+      .feature-tooltip {
+        position: fixed;
+        z-index: 100;
+        max-width: min(270px, calc(100vw - 24px));
+        padding: 8px 11px;
+        border-radius: 9px;
+        color: #fff;
+        background: #26324b;
+        box-shadow: 0 6px 20px rgb(15 23 42 / 20%);
+        font-size: 12px;
+        line-height: 1.5;
+        pointer-events: none;
       }
 
       .search-button {
@@ -1364,6 +1514,33 @@
           flex-direction: row;
         }
 
+        .chat-history {
+          padding: 0;
+          border: 0;
+        }
+
+        .chat-history summary {
+          padding: 6px;
+          white-space: nowrap;
+        }
+
+        .chat-history__panel {
+          position: absolute;
+          z-index: 20;
+          top: calc(100% + 5px);
+          right: 12px;
+          width: min(340px, calc(100vw - 24px));
+          padding: 10px;
+          border: 1px solid var(--line);
+          border-radius: 12px;
+          background: var(--surface);
+          box-shadow: 0 12px 30px rgba(28, 39, 67, 0.13);
+        }
+
+        .chat-history__list {
+          max-height: min(55vh, 360px);
+        }
+
         .upload-link {
           width: auto;
         }
@@ -1525,6 +1702,20 @@
         }
       }
 
+      @media (max-width: 480px) {
+        .topbar__inner {
+          padding-inline: 8px;
+        }
+
+        .topbar__actions {
+          gap: 4px;
+        }
+
+        .brand__label {
+          display: none;
+        }
+      }
+
       @media (prefers-reduced-motion: reduce) {
         *,
         *::before,
@@ -1671,6 +1862,15 @@
             </svg>
             <span class="upload-link__label">문서 업로드</span>
           </a>
+          <details id="chat-history" class="chat-history" hidden>
+            <summary>대화 이력</summary>
+            <div class="chat-history__panel">
+              <button id="new-chat" class="chat-history__button chat-history__new" type="button">＋ 새 대화</button>
+              <ul id="chat-history-list" class="chat-history__list" aria-label="저장된 대화"></ul>
+              <p id="chat-history-empty" class="chat-history__note">저장된 대화가 없습니다.</p>
+              <p id="chat-history-status" class="chat-history__note" role="status" hidden></p>
+            </div>
+          </details>
           <div class="user-chip" hidden>
             <span id="user-avatar" class="user-chip__avatar">사</span>
             <span class="user-chip__text">
@@ -1743,62 +1943,45 @@
               <div class="message__bubble">
                 <span class="message__label">문서자산 AI</span>
                 <p class="message__text">
-                  등록된 문서를 근거로 답변해 드립니다. 우측 검색 결과를
-                  클릭하면 원본 문서를 내려받을 수 있습니다.
+                  등록된 문서를 근거로 답변해 드립니다. 검색 결과에서
+                  원문 다운로드 버튼을 누르면 원본 문서를 내려받을 수 있습니다.
                 </p>
               </div>
             </div>
           </section>
 
-          <section
-            id="document-diagram"
-            class="document-diagram"
-            aria-labelledby="document-diagram-title"
-            hidden
-          >
-            <div class="document-diagram__header">
-              <div>
-                <h2 id="document-diagram-title" class="document-diagram__title">
-                  문서 내용 도식화
-                </h2>
-                <p
-                  id="document-diagram-description"
-                  class="document-diagram__description"
-                ></p>
+          <template id="document-diagram-template">
+            <section class="document-diagram">
+              <div class="document-diagram__header">
+                <div>
+                  <h2 class="document-diagram__title"></h2>
+                  <p class="document-diagram__description"></p>
+                </div>
+                <span class="document-diagram__badge"></span>
               </div>
-              <span id="document-diagram-badge" class="document-diagram__badge">
-                자동 구성
-              </span>
-            </div>
-            <div
-              id="document-diagram-mermaid"
-              class="document-diagram__mermaid"
-              role="button"
-              tabindex="0"
-              aria-label="문서 구성요소 관계 순서도를 크게 보기"
-              title="클릭하여 크게 보기"
-              hidden
-            ></div>
-            <div
-              id="document-diagram-fallback"
-              class="document-diagram__fallback"
-              hidden
-            >
               <div
-                id="document-diagram-groups"
-                class="document-diagram__groups"
+                class="document-diagram__mermaid"
+                role="button"
+                tabindex="0"
+                aria-label="문서 구성요소 관계 순서도를 크게 보기"
+                title="클릭하여 크게 보기"
+                hidden
               ></div>
-              <div
-                id="document-diagram-relations"
-                class="document-diagram__relations"
-                aria-label="구성요소 연결 관계"
-              ></div>
-            </div>
-          </section>
+              <div class="document-diagram__fallback">
+                <div class="document-diagram__groups"></div>
+                <div class="document-diagram__relations" aria-label="구성요소 연결 관계"></div>
+              </div>
+            </section>
+          </template>
         </div>
 
         <div class="workspace__composer">
           <form id="search-form" class="prompt-panel">
+            <div id="document-scope" class="document-scope" hidden>
+              <strong id="document-scope-title" aria-live="polite"></strong>
+              <label><input id="include-related-documents" type="checkbox" /> 관련 문서 함께 참고</label>
+              <button id="clear-document-scope" class="result-card__download document-action" type="button">전체 검색으로</button>
+            </div>
             <label class="assistive-status" for="query">문서 검색 질문</label>
             <textarea
               id="query"
@@ -1811,7 +1994,7 @@
             ></textarea>
             <div class="prompt-actions">
               <p class="prompt-hint">Enter로 검색 · Shift+Enter로 줄바꿈</p>
-              <button id="search-button" class="search-button" type="submit">
+              <button id="search-button" class="search-button" type="submit" disabled>
                 <span class="spinner" aria-hidden="true"></span>
                 <span id="search-button-label">질문하기</span>
               </button>
@@ -1858,6 +2041,8 @@
       ></p>
     </main>
 
+    <div id="feature-tooltip" class="feature-tooltip" role="tooltip" hidden></div>
+
     <div
       id="diagram-lightbox"
       class="diagram-lightbox"
@@ -1890,6 +2075,11 @@
       const queryInput = document.querySelector("#query");
       const searchButton = document.querySelector("#search-button");
       const searchButtonLabel = document.querySelector("#search-button-label");
+      const documentScopePanel = document.querySelector("#document-scope");
+      const documentScopeTitle = document.querySelector("#document-scope-title");
+      const relatedDocuments = document.querySelector("#include-related-documents");
+      const clearDocumentScopeButton = document.querySelector("#clear-document-scope");
+      const featureTooltip = document.querySelector("#feature-tooltip");
       const uploaderSearch = document.querySelector("#uploader-search");
       const uploaderSearchForm = document.querySelector("#uploader-search-form");
       const uploaderSearchButton = document.querySelector("#uploader-search-button");
@@ -1903,28 +2093,15 @@
       const errorPanel = document.querySelector("#error-panel");
       const liveStatus = document.querySelector("#live-status");
       const conversation = document.querySelector("#conversation");
-      const documentDiagram = document.querySelector("#document-diagram");
-      const documentDiagramTitle = document.querySelector(
-        "#document-diagram-title",
-      );
-      const documentDiagramDescription = document.querySelector(
-        "#document-diagram-description",
-      );
-      const documentDiagramBadge = document.querySelector(
-        "#document-diagram-badge",
-      );
-      const documentDiagramMermaid = document.querySelector(
-        "#document-diagram-mermaid",
-      );
-      const documentDiagramFallback = document.querySelector(
-        "#document-diagram-fallback",
-      );
-      const documentDiagramGroups = document.querySelector(
-        "#document-diagram-groups",
-      );
-      const documentDiagramRelations = document.querySelector(
-        "#document-diagram-relations",
-      );
+      const chatHistory = document.querySelector("#chat-history");
+      const chatHistoryList = document.querySelector("#chat-history-list");
+      const chatHistoryEmpty = document.querySelector("#chat-history-empty");
+      const chatHistoryStatus = document.querySelector("#chat-history-status");
+      const newChatButton = document.querySelector("#new-chat");
+      const compactHistory = window.matchMedia("(max-width: 900px)");
+      const welcomeMessage = conversation.firstElementChild.cloneNode(true);
+      const initialResults = resultsContainer.firstElementChild.cloneNode(true);
+      const documentDiagramTemplate = document.querySelector("#document-diagram-template");
       const diagramLightbox = document.querySelector("#diagram-lightbox");
       const diagramLightboxTitle = document.querySelector(
         "#diagram-lightbox-title",
@@ -1935,8 +2112,14 @@
       const diagramLightboxCanvas = document.querySelector(
         "#diagram-lightbox-canvas",
       );
-      const conversationHistory = [];
-      let preferredAssetIds = [];
+      const savedChats = new Map();
+      const chatDateFormat = new Intl.DateTimeFormat("ko-KR", {
+        dateStyle: "medium",
+        timeZone: "Asia/Seoul",
+      });
+      let chatStoragePrefix;
+      let activeChat = null;
+      let documentScope = null;
       let mermaidRenderSequence = 0;
       let diagramLightboxReturnFocus = null;
 
@@ -1966,9 +2149,9 @@
         });
       }
 
-      function openDiagramLightbox() {
-        const sourceSvg = documentDiagramMermaid.querySelector("svg");
-        if (!sourceSvg || documentDiagramMermaid.hidden) return;
+      function openDiagramLightbox(mermaid, title) {
+        const sourceSvg = mermaid.querySelector("svg");
+        if (!sourceSvg || mermaid.hidden) return;
 
         const enlargedSvg = sourceSvg.cloneNode(true);
         enlargedSvg.removeAttribute("width");
@@ -1976,8 +2159,7 @@
         enlargedSvg.setAttribute("aria-label", "확대된 문서 관계 구성도");
         enlargedSvg.setAttribute("role", "img");
         diagramLightboxCanvas.replaceChildren(enlargedSvg);
-        diagramLightboxTitle.textContent =
-          documentDiagramTitle.textContent || "문서 관계 구성도";
+        diagramLightboxTitle.textContent = title;
         diagramLightboxReturnFocus = document.activeElement;
         diagramLightbox.hidden = false;
         document.body.classList.add("is-diagram-lightbox-open");
@@ -1993,18 +2175,247 @@
         diagramLightboxReturnFocus = null;
       }
 
-      documentDiagramMermaid.addEventListener("click", openDiagramLightbox);
-      documentDiagramMermaid.addEventListener("keydown", (event) => {
-        if (event.key !== "Enter" && event.key !== " ") return;
-        event.preventDefault();
-        openDiagramLightbox();
-      });
       diagramLightboxClose.addEventListener("click", closeDiagramLightbox);
       diagramLightbox.addEventListener("click", (event) => {
         if (event.target === diagramLightbox) closeDiagramLightbox();
       });
       document.addEventListener("keydown", (event) => {
         if (event.key === "Escape") closeDiagramLightbox();
+      });
+
+      function decodeChat(value) {
+        try {
+          const chat = JSON.parse(value);
+          if (chat && Number.isFinite(chat.updatedAt) && Array.isArray(chat.turns) &&
+              chat.turns.length && chat.turns.every((turn) =>
+                typeof turn?.query === "string" && typeof turn.answer === "string")) {
+            return chat;
+          }
+        } catch {
+          // 브라우저 저장소에서 읽을 수 없는 항목은 목록에서 제외한다.
+        }
+        return null;
+      }
+
+      function showChatHistoryStatus(message) {
+        chatHistoryStatus.textContent = message;
+        chatHistoryStatus.hidden = !message;
+      }
+
+      function initializeChatHistory(user) {
+        const accountKey = encodeURIComponent(String(user.employee_id ?? user.user_id ?? ""));
+        chatStoragePrefix = `ecm-rag:search-chat:v1:${user.temporary_access ? "guest" : "account"}:${accountKey}:`;
+        try {
+          for (let index = 0; index < localStorage.length; index += 1) {
+            const key = localStorage.key(index);
+            if (!key?.startsWith(chatStoragePrefix)) continue;
+            const chat = decodeChat(localStorage.getItem(key));
+            if (chat) savedChats.set(key.slice(chatStoragePrefix.length), chat);
+          }
+        } catch {
+          showChatHistoryStatus("이 브라우저에서 대화 이력을 읽을 수 없습니다.");
+        }
+        chatHistory.open = !compactHistory.matches;
+        chatHistory.hidden = false;
+      }
+
+      function renderChatHistory() {
+        chatHistoryList.replaceChildren();
+        const chats = [...savedChats].sort(([, first], [, second]) => second.updatedAt - first.updatedAt);
+        for (const [id, chat] of chats) {
+          const title = Array.from(chat.turns[0].query.replace(/\s+/g, " ")).slice(0, 80).join("");
+          const row = document.createElement("li");
+          row.className = "chat-history__row";
+          const open = document.createElement("button");
+          open.type = "button";
+          open.className = "chat-history__button chat-history__open";
+          open.title = title;
+          const label = document.createElement("span");
+          label.className = "chat-history__title";
+          label.textContent = title;
+          open.append(label);
+          const date = new Date(chat.updatedAt);
+          if (Number.isFinite(date.getTime())) {
+            const time = document.createElement("time");
+            time.className = "chat-history__date";
+            time.dateTime = date.toISOString();
+            time.textContent = chatDateFormat.format(date);
+            open.append(time);
+          }
+          open.disabled = searchButton.disabled;
+          if (id === activeChat?.id) open.setAttribute("aria-current", "true");
+          open.addEventListener("click", () => openChat(id));
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.className = "chat-history__button chat-history__delete";
+          remove.textContent = "×";
+          remove.title = "대화 삭제";
+          remove.setAttribute("aria-label", `대화 삭제: ${title}`);
+          remove.disabled = searchButton.disabled;
+          remove.addEventListener("click", () => deleteChat(id, title));
+          row.append(open, remove);
+          chatHistoryList.append(row);
+        }
+        chatHistoryEmpty.hidden = chats.length > 0;
+      }
+
+      function openChat(id, focus = true) {
+        const chat = savedChats.get(id);
+        activeChat = chat ? { ...chat, id } : null;
+        setDocumentScope(chat?.documentScope || null, false);
+        closeDiagramLightbox();
+        conversation.replaceChildren(welcomeMessage.cloneNode(true));
+        showError("");
+        queryInput.value = "";
+        resizeQueryInput();
+        let lastAnswer;
+        for (const turn of chat?.turns || []) {
+          appendMessage("user", turn.query, "completed", false);
+          lastAnswer = appendMessage("assistant", turn.answer, turn.status, false, turn.isSummary);
+          if (turn.isSummary) renderDocumentDiagram(turn.summaryDiagram, lastAnswer);
+        }
+        if (chat && !chat.turns.at(-1).isSummary) renderDocumentDiagram(chat.diagram, lastAnswer);
+        if (chat) {
+          renderResults(Array.isArray(chat.results) ? chat.results : []);
+          if (chat.turns.at(-1).status === "out_of_scope") resultsCount.textContent = "관련 문서 없음";
+          lastAnswer.scrollIntoView({ block: "nearest" });
+        } else {
+          resultsContainer.replaceChildren(initialResults.cloneNode(true));
+          resultsCount.textContent = "";
+          quickSearchPagination.hidden = true;
+          conversation.closest(".workspace__scroll").scrollTop = 0;
+        }
+        renderChatHistory();
+        if (focus) {
+          if (compactHistory.matches) chatHistory.open = false;
+          queryInput.focus({ preventScroll: true });
+        }
+      }
+
+      function deleteChat(id, title) {
+        if (!window.confirm(`‘${title}’ 대화를 삭제할까요?`)) return;
+        try {
+          localStorage.removeItem(chatStoragePrefix + id);
+        } catch {
+          showChatHistoryStatus("대화 이력을 삭제할 수 없습니다.");
+          return;
+        }
+        savedChats.delete(id);
+        showChatHistoryStatus("");
+        if (id === activeChat?.id) openChat(null, false);
+        else renderChatHistory();
+        newChatButton.focus();
+        liveStatus.textContent = "대화를 삭제했습니다.";
+      }
+
+      function setDocumentScope(scope, save = true) {
+        documentScope = scope;
+        documentScopePanel.hidden = !scope;
+        documentScopeTitle.textContent = scope ? `질문 범위 · ${scope.title}${scope.versionLabel ? ` (버전 ${scope.versionLabel})` : ""}` : "";
+        relatedDocuments.checked = Boolean(scope?.includeRelated);
+        queryInput.placeholder = scope
+          ? (scope.includeRelated ? "선택 문서를 중심으로 질문해 주세요" : "이 문서에서만 질문해 주세요")
+          : "등록된 문서에 대해 질문해 주세요";
+        if (save && activeChat) {
+          const { id, ...chat } = activeChat;
+          persistChat(id, { ...chat, documentScope });
+        }
+      }
+
+      function scopeForResult(result) {
+        return {
+          versionId: result.version_id,
+          title: result.title || result.source_filename || "선택한 문서",
+          versionLabel: result.version_label,
+          includeRelated: false,
+        };
+      }
+
+      function attachFeatureTooltip(control, message) {
+        const hoverTarget = control.closest("label") || control;
+        const show = () => {
+          featureTooltip.textContent = message;
+          featureTooltip.hidden = false;
+          const anchor = hoverTarget.getBoundingClientRect();
+          const bubble = featureTooltip.getBoundingClientRect();
+          featureTooltip.style.left = `${Math.max(12, Math.min(anchor.left, window.innerWidth - bubble.width - 12))}px`;
+          featureTooltip.style.top = `${anchor.top - bubble.height - 8 > 8 ? anchor.top - bubble.height - 8 : anchor.bottom + 8}px`;
+        };
+        const hide = () => { featureTooltip.hidden = true; };
+        control.setAttribute("aria-description", message);
+        hoverTarget.addEventListener("mouseenter", show);
+        control.addEventListener("focus", show);
+        hoverTarget.addEventListener("mouseleave", hide);
+        control.addEventListener("blur", hide);
+        control.addEventListener("keydown", (event) => { if (event.key === "Escape") hide(); });
+      }
+
+      relatedDocuments.addEventListener("change", () => {
+        if (documentScope) setDocumentScope({ ...documentScope, includeRelated: relatedDocuments.checked });
+      });
+      clearDocumentScopeButton.addEventListener("click", () => { setDocumentScope(null); queryInput.focus(); });
+      attachFeatureTooltip(relatedDocuments, "선택 문서를 주 근거로 사용하고, 다른 등록 문서에서 찾은 근거는 참고로 구분해 표시합니다.");
+      attachFeatureTooltip(clearDocumentScopeButton, "문서 범위를 해제하고 등록된 전체 문서에서 검색합니다.");
+      document.addEventListener("scroll", () => { featureTooltip.hidden = true; }, true);
+
+      function saveChatTurn(query, answer, status, results, diagram, preferredAssetIds, isSummary) {
+        const id = activeChat?.id || Array.from(crypto.getRandomValues(new Uint32Array(4)),
+          (number) => number.toString(16).padStart(8, "0")).join("");
+        const previous = savedChats.get(id);
+        const resultKeys = ["asset_id", "asset_type", "version_id", "source_filename", "version_label",
+          "title", "uploader_name", "registered_date", "page_start", "page_end", "kind", "rrf_score",
+          "summary_chunk_count", "source_role", "uploaded_at"];
+        const chat = {
+          updatedAt: Date.now(),
+          turns: [...(previous?.turns || []), {
+            query, answer, status, versionId: documentScope?.versionId,
+            includedRelated: Boolean(documentScope?.includeRelated),
+            ...(isSummary ? { isSummary: true, summaryDiagram: diagram } : {}),
+          }],
+          results: results.map((result) => ({
+            ...Object.fromEntries(resultKeys.map((key) => [key, result[key]])),
+            content: result.content?.slice(0, 1500),
+          })),
+          diagram: isSummary ? null : diagram,
+          preferredAssetIds,
+          documentScope,
+        };
+        persistChat(id, chat);
+        renderChatHistory();
+      }
+
+      function persistChat(id, chat) {
+        activeChat = { id, ...chat };
+        try {
+          localStorage.setItem(chatStoragePrefix + id, JSON.stringify(chat));
+          showChatHistoryStatus("");
+        } catch {
+          showChatHistoryStatus("대화를 저장하지 못했습니다. 브라우저 저장소 설정이나 남은 공간을 확인해 주세요.");
+        }
+        savedChats.set(id, chat);
+      }
+
+      newChatButton.addEventListener("click", () => openChat(null));
+      compactHistory.addEventListener("change", () => { chatHistory.open = !compactHistory.matches; });
+      window.addEventListener("storage", (event) => {
+        if (!chatStoragePrefix || (event.key && !event.key.startsWith(chatStoragePrefix))) return;
+        if (event.key === null) {
+          savedChats.clear();
+          if (activeChat) openChat(null, false);
+          else renderChatHistory();
+          return;
+        }
+        const id = event.key.slice(chatStoragePrefix.length);
+        const chat = decodeChat(event.newValue);
+        if (chat) savedChats.set(id, chat);
+        else {
+          savedChats.delete(id);
+          if (activeChat?.id === id) {
+            openChat(null, false);
+            return;
+          }
+        }
+        renderChatHistory();
       });
 
       async function loadCurrentUser() {
@@ -2057,6 +2468,9 @@
           document.querySelector(".user-chip").hidden = false;
           document.querySelector("#logout").hidden = false;
         }
+        initializeChatHistory(user);
+        setLoading(false);
+        renderChatHistory();
       }
 
       async function loadAssetCounts() {
@@ -2088,6 +2502,16 @@
         uploaderSearchButton.disabled = isLoading;
         quickSearchPrevious.disabled = isLoading;
         quickSearchNext.disabled = isLoading;
+        newChatButton.disabled = isLoading;
+        relatedDocuments.disabled = isLoading;
+        clearDocumentScopeButton.disabled = isLoading;
+        resultsContainer.querySelectorAll("button.document-action").forEach((button) => {
+          button.disabled = isLoading;
+        });
+        if (isLoading) featureTooltip.hidden = true;
+        chatHistoryList.querySelectorAll("button").forEach((button) => {
+          button.disabled = isLoading;
+        });
         searchButton.classList.toggle("is-loading", isLoading && !uploaderLookup);
         searchButtonLabel.textContent = isLoading && !uploaderLookup ? "답변 생성 중" : "질문하기";
         uploaderSearchButton.textContent = isLoading && uploaderLookup ? "조회 중" : "조회";
@@ -2108,7 +2532,8 @@
         return [
           result.source_filename,
           result.version_label && `버전 ${result.version_label}`,
-          result.registered_date && `등록일 ${result.registered_date}`,
+          result.uploader_name,
+          result.registered_date && `등록일자 ${result.registered_date}`,
           pages,
           result.kind && `유형 ${result.kind}`,
         ]
@@ -2116,7 +2541,44 @@
           .join(" · ");
       }
 
-      function appendMessage(role, text, status = "completed") {
+      function appendSummaryText(container, text) {
+        let list = null;
+        let paragraph = null;
+        for (const line of text.split("\n")) {
+          const heading = line.match(/^\s*#{1,6}\s+(.+)$/);
+          const bullet = line.match(/^\s*[-*]\s+(.+)$/);
+          if (heading) {
+            const section = document.createElement("h3");
+            section.textContent = heading[1];
+            container.append(section);
+            list = paragraph = null;
+          } else if (bullet) {
+            if (!list) {
+              list = document.createElement("ul");
+              container.append(list);
+            }
+            const item = document.createElement("li");
+            item.textContent = bullet[1];
+            list.append(item);
+            paragraph = null;
+          } else {
+            list = null;
+            if (!line.trim()) {
+              paragraph = null;
+              continue;
+            }
+            if (!paragraph) {
+              paragraph = document.createElement("p");
+              container.append(paragraph);
+            } else {
+              paragraph.append("\n");
+            }
+            paragraph.append(line);
+          }
+        }
+      }
+
+      function appendMessage(role, text, status = "completed", scroll = true, isSummary = false) {
         const message = document.createElement("div");
         message.className = `message message--${role}`;
         if (status === "unavailable") message.classList.add("message--warning");
@@ -2134,13 +2596,18 @@
         const label = document.createElement("span");
         label.className = "message__label";
         label.textContent = role === "assistant" ? "문서자산 AI" : "나";
-        const paragraph = document.createElement("p");
-        paragraph.className = "message__text";
-        paragraph.textContent = text;
-        bubble.append(label, paragraph);
+        const content = document.createElement(isSummary ? "div" : "p");
+        content.className = "message__text";
+        if (isSummary) {
+          content.classList.add("message__summary");
+          appendSummaryText(content, text);
+        } else {
+          content.textContent = text;
+        }
+        bubble.append(label, content);
         message.append(bubble);
         conversation.append(message);
-        message.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        if (scroll) message.scrollIntoView({ behavior: "smooth", block: "nearest" });
         return message;
       }
 
@@ -2159,22 +2626,6 @@
         const markdownViewUrl = `/md_view.html?asset_id=${encodeURIComponent(result.asset_id)}&version_id=${encodeURIComponent(result.version_id)}`;
         const article = document.createElement("article");
         article.className = "result-card";
-        article.tabIndex = 0;
-        article.setAttribute("role", "link");
-        article.setAttribute(
-          "aria-label",
-          `${result.title || "문서"} 원문 다운로드`,
-        );
-        article.addEventListener("click", (event) => {
-          if (event.target.closest("a, [aria-disabled='true']")) return;
-          window.location.assign(originalDownloadUrl);
-        });
-        article.addEventListener("keydown", (event) => {
-          if (event.key !== "Enter" && event.key !== " ") return;
-          if (event.target.closest("a, [aria-disabled='true']")) return;
-          event.preventDefault();
-          window.location.assign(originalDownloadUrl);
-        });
 
         const head = document.createElement("div");
         head.className = "result-card__head";
@@ -2242,10 +2693,32 @@
         }
 
         actions.append(originalDownload, markdownView);
+        if (result.asset_id && result.version_id) {
+          const summaryButton = document.createElement("button");
+          summaryButton.type = "button";
+          summaryButton.className = "result-card__download document-action";
+          summaryButton.textContent = "문서 전체 요약";
+          summaryButton.disabled = searchButton.disabled;
+          attachFeatureTooltip(summaryButton,
+            "저장된 본문 전체를 요약합니다. 완료 후에는 이 문서에 대해 이어서 질문할 수 있습니다.");
+          summaryButton.addEventListener("click", () => {
+            const documentTitle = result.title || result.source_filename || "선택한 문서";
+            askDocuments(`${documentTitle} 전체 요약`, result);
+          });
+          actions.append(summaryButton);
+        }
 
         identity.append(title, meta);
+        if (result.summary_chunk_count || result.source_role) {
+          const sourceLabel = document.createElement("span");
+          sourceLabel.className = "result-card__chunk-count";
+          sourceLabel.textContent = result.summary_chunk_count
+            ? `전체 청크 ${result.summary_chunk_count}건`
+            : (result.source_role === "related" ? "참고 문서" : "선택 문서");
+          identity.append(sourceLabel);
+        }
         head.append(rank, identity);
-        if (!result.uploaded_at) {
+        if (!result.uploaded_at && !result.summary_chunk_count) {
           identity.append(chunkCount);
           head.append(score);
         }
@@ -2358,7 +2831,9 @@
         return lines.join("\n");
       }
 
-      function renderDiagramFallback(groups, nodes, edges) {
+      function renderDiagramFallback(groups, nodes, edges, fallback) {
+        const groupContainer = fallback.querySelector(".document-diagram__groups");
+        const relationContainer = fallback.querySelector(".document-diagram__relations");
         const nodeLabels = new Map(
           nodes.map((node) => [String(node.id), String(node.label || node.id)]),
         );
@@ -2388,7 +2863,7 @@
               nodeList.append(nodeElement);
             });
           groupElement.append(groupTitle, nodeList);
-          documentDiagramGroups.append(groupElement);
+          groupContainer.append(groupElement);
         });
 
         edges.forEach((edge) => {
@@ -2397,132 +2872,189 @@
           const source = nodeLabels.get(String(edge.from)) || edge.from;
           const target = nodeLabels.get(String(edge.to)) || edge.to;
           relation.textContent = `${source} → ${target}${edge.label ? ` · ${edge.label}` : ""}`;
-          documentDiagramRelations.append(relation);
+          relationContainer.append(relation);
         });
       }
 
       async function renderDocumentDiagram(diagram, assistantMessage) {
-        documentDiagram.hidden = true;
-        documentDiagramMermaid.hidden = true;
-        documentDiagramMermaid.replaceChildren();
-        documentDiagramFallback.hidden = true;
-        documentDiagramGroups.replaceChildren();
-        documentDiagramRelations.replaceChildren();
-
         const groups = Array.isArray(diagram?.groups) ? diagram.groups : [];
         const nodes = Array.isArray(diagram?.nodes) ? diagram.nodes : [];
         const edges = Array.isArray(diagram?.edges) ? diagram.edges : [];
-        if (!groups.length || nodes.length < 2 || !edges.length) return false;
+        const answerBubble = assistantMessage?.querySelector(".message__bubble");
+        if (!answerBubble || !groups.length || nodes.length < 2 || !edges.length) return false;
 
+        const panel = documentDiagramTemplate.content.firstElementChild.cloneNode(true);
+        const mermaid = panel.querySelector(".document-diagram__mermaid");
+        const fallback = panel.querySelector(".document-diagram__fallback");
+        const title = panel.querySelector(".document-diagram__title");
+        const renderSequence = ++mermaidRenderSequence;
         const typeNames = {
           architecture: "구성도",
           flow: "처리 흐름",
           hierarchy: "계층 구조",
         };
-        documentDiagramTitle.textContent = diagram.title || "문서 내용 도식화";
-        documentDiagramDescription.textContent =
+        title.id = `document-diagram-title-${renderSequence}`;
+        title.textContent = diagram.title || "문서 내용 도식화";
+        panel.setAttribute("aria-labelledby", title.id);
+        panel.querySelector(".document-diagram__description").textContent =
           diagram.description ||
           "검색된 문서에서 확인된 구성요소와 연결 관계를 요약했습니다.";
-        documentDiagramBadge.textContent = typeNames[diagram.type] || "자동 구성";
+        panel.querySelector(".document-diagram__badge").textContent = typeNames[diagram.type] || "자동 구성";
 
-        renderDiagramFallback(groups, nodes, edges);
-        const answerBubble = assistantMessage?.querySelector(".message__bubble");
-        if (answerBubble) {
-          // 답변 설명과 구성도가 떨어져 보이지 않도록 같은 AI 말풍선 안에 배치한다.
-          answerBubble.append(documentDiagram);
-        }
-        documentDiagram.hidden = false;
-        if (!window.mermaid) {
-          console.warn("Mermaid local bundle is unavailable; using card fallback.");
-          documentDiagramFallback.hidden = false;
-          return true;
-        }
+        renderDiagramFallback(groups, nodes, edges, fallback);
+        answerBubble.append(panel);
+        if (!window.mermaid) return true;
+        const enlarge = () => openDiagramLightbox(mermaid, title.textContent);
+        mermaid.addEventListener("click", enlarge);
+        mermaid.addEventListener("keydown", (event) => {
+          if (event.key !== "Enter" && event.key !== " ") return;
+          event.preventDefault();
+          enlarge();
+        });
         try {
-          mermaidRenderSequence += 1;
           const definition = buildMermaidFlowchart(diagram, groups, nodes, edges);
           const rendered = await window.mermaid.render(
-            `documentGraph${mermaidRenderSequence}`,
+            `documentGraph${renderSequence}`,
             definition,
           );
-          documentDiagramMermaid.innerHTML = rendered.svg;
-          rendered.bindFunctions?.(documentDiagramMermaid);
-          documentDiagramMermaid.hidden = false;
+          if (!panel.isConnected) return false;
+          mermaid.innerHTML = rendered.svg;
+          rendered.bindFunctions?.(mermaid);
+          mermaid.hidden = false;
+          fallback.hidden = true;
         } catch (error) {
           console.warn("Mermaid diagram rendering failed; using card fallback.", error);
-          documentDiagramFallback.hidden = false;
         }
         return true;
       }
 
-      async function askDocuments(query) {
+      async function readDocumentSummary(target, updateProgress) {
+        const asset = encodeURIComponent(target.asset_id);
+        const version = encodeURIComponent(target.version_id);
+        const response = await fetch(`/api/v1/chat/documents/${asset}/${version}/summary`, {
+          method: "POST", credentials: "same-origin",
+        });
+        if (response.status === 401) {
+          window.location.replace("/login");
+          return null;
+        }
+        if (!response.ok) {
+          const error = await response.json().catch(() => ({}));
+          throw new Error(typeof error.detail === "string" ? error.detail : "문서 전체 요약에 실패했습니다.");
+        }
+        const decoder = new TextDecoder();
+        const reader = response.body.getReader();
+        let pending = "";
+        let summary;
+        try {
+          while (true) {
+            const { value, done } = await reader.read();
+            pending += decoder.decode(value, { stream: !done });
+            const lines = pending.split("\n");
+            pending = done ? "" : lines.pop();
+            for (const line of lines) {
+              if (!line.trim()) continue;
+              const event = JSON.parse(line);
+              if (event.type === "error") throw new Error(event.detail);
+              if (event.type === "progress") updateProgress(event);
+              if (event.type === "summary") summary = event;
+            }
+            if (done) break;
+          }
+        } finally {
+          await reader.cancel().catch(() => {});
+          reader.releaseLock();
+        }
+        if (!summary) throw new Error("전체 요약이 완료되기 전에 연결이 종료됐습니다. 다시 시도해 주세요.");
+        return summary;
+      }
+
+      async function askDocuments(query, summaryTarget = null) {
+        if (searchButton.disabled) return;
+        const requestedChatId = activeChat?.id;
+        const scope = documentScope;
+        const history = (activeChat?.turns || []).filter((turn) =>
+          turn.versionId === scope?.versionId && (!turn.includedRelated || scope?.includeRelated),
+        ).slice(-4).flatMap((turn) => [
+          { role: "user", content: turn.query },
+          { role: "assistant", content: Array.from(turn.answer).slice(0, 4000).join("") },
+        ]);
         setLoading(true);
         showError("");
-        resultsCount.textContent = "검색 및 답변 생성 중";
-        documentDiagram.hidden = true;
+        resultsCount.textContent = summaryTarget ? "문서 전체 요약 중" : "검색 및 답변 생성 중";
         liveStatus.textContent =
           "관련 문서를 검색하고 답변을 생성하고 있습니다.";
         appendMessage("user", query);
         const thinkingMessage = appendThinkingMessage();
 
         try {
-          const response = await fetch("/api/v1/chat", {
-            method: "POST",
-            credentials: "same-origin",
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              query,
-              limit: 8,
-              include_diagram: true,
-              history: conversationHistory.slice(-8),
-              preferred_asset_ids: preferredAssetIds,
-            }),
-          });
-
-          if (response.status === 401) {
-            window.location.replace("/login");
-            return;
-          }
-
-          const payload = await response.json();
-          if (!response.ok) {
-            throw new Error(
-              typeof payload.detail === "string"
-                ? payload.detail
-                : "문서 답변 생성에 실패했습니다.",
-            );
+          let payload;
+          if (summaryTarget) {
+            const thinkingLabel = thinkingMessage.querySelector(".message__bubble > span");
+            thinkingLabel.textContent = "문서 전체 내용을 읽고 있습니다.";
+            payload = await readDocumentSummary(summaryTarget, (event) => {
+              thinkingLabel.textContent = event.stage === "reading" ? `문서 읽는 중 ${event.done} / ${event.total}` :
+                (event.stage === "merging" ? "구간 요약을 합치는 중입니다." : "문서 전체 내용을 읽고 있습니다.");
+              liveStatus.textContent = thinkingLabel.textContent;
+            });
+            if (!payload || requestedChatId !== activeChat?.id) return;
+            setDocumentScope(scopeForResult(payload.results[0]), false);
+          } else {
+            const response = await fetch("/api/v1/chat", {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                query,
+                limit: 8,
+                include_diagram: true,
+                history,
+                preferred_asset_ids: !scope && !activeChat?.turns.at(-1)?.versionId
+                  ? (activeChat?.preferredAssetIds || []) : [],
+                document_version_id: scope?.versionId || null,
+                include_related_documents: Boolean(scope?.includeRelated),
+              }),
+            });
+            if (response.status === 401) {
+              window.location.replace("/login");
+              return;
+            }
+            payload = await response.json();
+            if (requestedChatId !== activeChat?.id) return;
+            if (!response.ok) {
+              throw new Error(
+                typeof payload.detail === "string"
+                  ? payload.detail
+                  : "문서 답변 생성에 실패했습니다.",
+              );
+            }
           }
 
           const results = payload.results || [];
-          if (payload.evidence_status === "sufficient") {
-            preferredAssetIds = Array.from(
-              new Set(results.map((result) => result.asset_id).filter(Boolean)),
-            ).slice(0, 3);
-          } else {
-            preferredAssetIds = [];
-          }
+          const preferredAssetIds = payload.evidence_status === "sufficient"
+            ? [...new Set(results.map((result) => result.asset_id).filter(Boolean))].slice(0, 3)
+            : [];
+          const answer = payload.answer || "답변을 생성하지 못했습니다.";
           thinkingMessage.remove();
           const assistantMessage = appendMessage(
             "assistant",
-            payload.answer || "답변을 생성하지 못했습니다.",
+            answer,
             payload.generation_status,
+            true,
+            Boolean(summaryTarget),
           );
           renderResults(results);
+          saveChatTurn(query, answer, payload.generation_status, results, payload.diagram, preferredAssetIds, Boolean(summaryTarget));
           const diagramRendered = await renderDocumentDiagram(
             payload.diagram,
             assistantMessage,
           );
-          conversationHistory.push(
-            { role: "user", content: query },
-            {
-              role: "assistant",
-              content: payload.answer || "답변을 생성하지 못했습니다.",
-            },
-          );
-          if (payload.generation_status === "out_of_scope") {
+          if (!activeChat) return;
+          if (summaryTarget) {
+            liveStatus.textContent = "문서 전체 요약을 완료했습니다. 이 문서에 대해 이어서 질문할 수 있습니다.";
+          } else if (payload.generation_status === "out_of_scope") {
             resultsCount.textContent = "관련 문서 없음";
-            liveStatus.textContent =
+            liveStatus.textContent = scope ? "선택한 문서에서 근거를 찾지 못했습니다." :
               "등록 문서와 관련 없는 일반 질문에는 답변하지 않습니다.";
           } else {
             liveStatus.textContent = diagramRendered
@@ -2531,6 +3063,7 @@
           }
         } catch (error) {
           thinkingMessage.remove();
+          if (requestedChatId !== activeChat?.id) return;
           const detail = error instanceof Error ? error.message : String(error);
           showError(detail);
           appendMessage(
@@ -2651,7 +3184,7 @@
         window.location.replace("/login");
       });
 
-      loadCurrentUser();
+      loadCurrentUser().catch(() => showError("사용자 정보를 확인하지 못했습니다. 새로고침 후 다시 시도해 주세요."));
       loadAssetCounts();
       queryInput.focus();
     </script>

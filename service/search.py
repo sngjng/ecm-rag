@@ -84,6 +84,8 @@ def _filters(
     vendor: str | None,
     product: str | None,
     include_obsolete: bool,
+    document_version_id: UUID | None = None,
+    exclude_asset_id: UUID | None = None,
 ) -> tuple[str, tuple]:
     """모든 검색 lane에 동일하게 적용할 ECM 메타데이터/수명주기 필터를 만든다.
 
@@ -91,7 +93,9 @@ def _filters(
     오류를 방지한다. include_obsolete=true이면 현재·승인 버전 기본 제한도 해제한다.
     """
     retrieval = get_settings().retrieval
-    require_current = retrieval.current_versions_only and not include_obsolete
+    require_current = (
+        retrieval.current_versions_only and not include_obsolete and document_version_id is None
+    )
     require_approved = retrieval.approved_versions_only and not include_obsolete
     statement = """
       AND a.deleted_at IS NULL
@@ -102,10 +106,15 @@ def _filters(
       AND (%s OR v.is_current)
       AND (%s OR v.lifecycle_status='approved')
     """
-    return statement, (
+    values = (
         asset_type, asset_type, system_name, system_name, vendor, vendor, product, product,
         not require_current, not require_approved,
     )
+    if document_version_id is not None:
+        return statement + " AND v.version_id=%s", (*values, document_version_id)
+    if exclude_asset_id is not None:
+        return statement + " AND a.asset_id<>%s", (*values, exclude_asset_id)
+    return statement, values
 
 
 def _stack_symbol_lanes(
@@ -236,13 +245,21 @@ def _vector_lane(
     filter_values: tuple,
     top_k: int,
     max_distance: float,
+    *,
+    exact: bool = False,
 ) -> tuple[list[str], dict[str, float]]:
-    rows = conn.execute(
+    # 특정 버전 내부에서는 전체 HNSW 후보에서 필터링하지 않고 정확히 비교한다.
+    candidate_sql = (
         """SELECT c.chunk_id, c.embedding <=> %s AS vector_distance
            FROM chunks c JOIN assets a USING(asset_id)
            JOIN asset_versions v USING(version_id)
            WHERE c.embedding IS NOT NULL"""
-        + filter_sql + " ORDER BY vector_distance LIMIT %s",
+        + filter_sql
+    )
+    if exact:
+        candidate_sql = f"WITH scoped AS MATERIALIZED ({candidate_sql}) SELECT * FROM scoped"
+    rows = conn.execute(
+        candidate_sql + " ORDER BY vector_distance LIMIT %s",
         (query_vector, *filter_values, top_k),
     ).fetchall()
     return _qualified_vector_ranking(rows, max_distance)
@@ -267,6 +284,8 @@ def _retrieve_lanes(
     filter_sql: str,
     filter_values: tuple,
     settings: Any,
+    *,
+    exact_vector: bool = False,
 ) -> tuple[list[list[str]], dict[str, float]]:
     """한 검색 범위에서 exact·graph·FTS·vector lane을 생성한다."""
     retrieval = settings.retrieval
@@ -290,6 +309,7 @@ def _retrieve_lanes(
         filter_values,
         retrieval.vector_top_k,
         retrieval.max_vector_distance,
+        exact=exact_vector,
     )
     lanes.append(vector_ranking)
     return lanes, vector_distances
@@ -337,7 +357,7 @@ def _rerank_candidates(
 
 
 def _fetch_neighbor_content(
-    conn: Any, by_id: dict[str, dict], selected: list[str]
+    conn: Any, by_id: dict[str, dict], selected: list[str], document_version_id: UUID | None = None,
 ) -> dict[str, str]:
     neighbor_ids: set[str] = set()
     for chunk_id in selected:
@@ -349,8 +369,9 @@ def _fetch_neighbor_content(
     if not neighbor_ids:
         return {}
     rows = conn.execute(
-        "SELECT chunk_id, display_content FROM chunks WHERE chunk_id=ANY(%s)",
-        (list(neighbor_ids),),
+        """SELECT chunk_id, display_content FROM chunks WHERE chunk_id=ANY(%s)
+           AND (%s::uuid IS NULL OR version_id=%s)""",
+        (list(neighbor_ids), document_version_id, document_version_id),
     ).fetchall()
     return {row["chunk_id"]: row["display_content"] for row in rows}
 
@@ -370,7 +391,7 @@ def search_by_uploader(request: UploadSearchRequest) -> dict[str, Any]:
                    SELECT DISTINCT ON (a.asset_id)
                        a.asset_id, a.asset_type, a.title, a.vendor, a.product, a.system_name,
                        v.version_id, v.version_label, v.source_filename, v.lifecycle_status,
-                       u.created_at AS uploaded_at,
+                       u.created_at AS uploaded_at, u.employee_name AS uploader_name,
                        (u.created_at AT TIME ZONE 'Asia/Seoul')::date AS registered_date
                    FROM upload_audit u
                    JOIN asset_versions v ON v.version_id=u.version_id AND v.asset_id=u.asset_id
@@ -427,6 +448,8 @@ def search(
     include_obsolete: bool = False,
     limit: int | None = None,
     preferred_asset_ids: list[UUID] | None = None,
+    document_version_id: UUID | None = None,
+    exclude_asset_id: UUID | None = None,
 ) -> list[dict]:
     """검색 후보를 생성·융합하고 화면/LLM이 사용할 근거 메타데이터를 반환한다."""
     settings = get_settings()
@@ -434,7 +457,8 @@ def search(
     limit = limit or retrieval.default_limit
     limit = min(limit, retrieval.max_limit)
     filter_sql, filter_values = _filters(
-        asset_type, system_name, vendor, product, include_obsolete
+        asset_type, system_name, vendor, product, include_obsolete,
+        document_version_id, exclude_asset_id,
     )
     # 원격 embedding은 DB 연결을 대여하기 전에 끝낸다. 모델 서버 지연이 PostgreSQL
     # connection 점유 시간으로 이어지지 않는다.
@@ -445,14 +469,17 @@ def search(
             (str(settings.database.vector.hnsw_ef_search),),
         )
         global_lanes, vector_distances = _retrieve_lanes(
-            conn, query, query_vector, filter_sql, filter_values, settings
+            conn, query, query_vector, filter_sql, filter_values, settings,
+            exact_vector=document_version_id is not None,
         )
         lanes = list(global_lanes)
 
         # 직전 답변 문서를 별도 검색 범위로 한 번 더 실행해 RRF에 soft boost를 준다.
         # 전체 lane도 항상 남기므로 새로운 시스템명·문서명이 명확한 질문은 전역 결과가
         # 우선할 수 있고, "그 문서의 재기동 방법" 같은 후속 질문은 이전 문서가 앞선다.
-        preferred_asset_ids = list(dict.fromkeys(preferred_asset_ids or []))[:5]
+        preferred_asset_ids = (
+            list(dict.fromkeys(preferred_asset_ids or []))[:5] if document_version_id is None else []
+        )
         if preferred_asset_ids:
             preferred_sql, preferred_values = _preferred_filters(
                 filter_sql, filter_values, preferred_asset_ids
@@ -488,7 +515,7 @@ def search(
     neighbors: dict[str, str] = {}
     if retrieval.expand_neighbors and selected:
         with connect() as conn:
-            neighbors = _fetch_neighbor_content(conn, by_id, selected)
+            neighbors = _fetch_neighbor_content(conn, by_id, selected, document_version_id)
 
     results = []
     preferred_asset_id_values = {

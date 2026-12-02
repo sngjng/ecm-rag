@@ -367,6 +367,29 @@ def list_versions(asset_id: UUID | str) -> list[dict[str, Any]]:
         ).fetchall()
 
 
+def get_version_registrations(version_ids: list[UUID]) -> dict[UUID, dict[str, Any]]:
+    """검색 결과 버전의 업로드 당시 이름과 한국 시간 기준 등록일을 조회한다."""
+    if not version_ids:
+        return {}
+    with connect() as conn:
+        rows = conn.execute(
+            """SELECT v.version_id, upload.employee_name AS uploader_name,
+                      (COALESCE(upload.created_at, v.created_at) AT TIME ZONE 'Asia/Seoul')::date
+                          AS registered_date
+                 FROM asset_versions v
+                 LEFT JOIN LATERAL (
+                     SELECT u.employee_name, u.created_at
+                       FROM upload_audit u
+                      WHERE u.asset_id=v.asset_id AND u.version_id=v.version_id
+                      ORDER BY u.created_at, u.audit_id
+                      LIMIT 1
+                 ) upload ON true
+                WHERE v.version_id=ANY(%s)""",
+            (version_ids,),
+        ).fetchall()
+    return {row["version_id"]: row for row in rows}
+
+
 def get_version(asset_id: UUID | str, version_id: UUID | str) -> dict[str, Any] | None:
     """활성 Asset에 속한 특정 버전과 원본 저장 정보를 반환한다."""
     with connect() as conn:
@@ -389,7 +412,8 @@ def list_version_markdown_chunks(
     """
     with connect() as conn:
         return conn.execute(
-            """SELECT c.chunk_seq, c.kind, c.display_content
+            """SELECT c.chunk_id, c.chunk_seq, c.kind, c.display_content,
+                      c.page_start, c.page_end, c.heading_path
                  FROM chunks c
                  JOIN assets a USING(asset_id)
                 WHERE c.asset_id=%s

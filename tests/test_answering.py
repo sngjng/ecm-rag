@@ -1,11 +1,36 @@
 """검색 근거 유형에 따른 답변 안내 문구 테스트."""
+from datetime import date
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
 from service.answering import DECOMPILED_LINE_NOTICE, answer_documents
+from service.routes.chat import chat
 from service.schemas import ChatRequest
+
+
+def test_chat_results_include_registration_for_the_matched_version():
+    registered_version = uuid4()
+    unknown_version = uuid4()
+    registered_date = date(2026, 11, 30)
+    results = [
+        {"version_id": registered_version},
+        {"version_id": registered_version},
+        {"version_id": unknown_version},
+    ]
+    registrations = {
+        registered_version: {"uploader_name": "테스트 사용자", "registered_date": registered_date},
+    }
+    with (
+        patch("service.routes.chat.answer_documents", return_value={"results": results}),
+        patch("service.routes.chat.get_version_registrations", return_value=registrations) as lookup,
+    ):
+        response = chat(ChatRequest(query="운영 가이드"))
+
+    lookup.assert_called_once_with([registered_version, unknown_version])
+    assert [row["uploader_name"] for row in response["results"]] == ["테스트 사용자"] * 2 + [None]
+    assert [row["registered_date"] for row in response["results"]] == [registered_date] * 2 + [None]
 
 
 class AnswerNoticeTests(unittest.TestCase):

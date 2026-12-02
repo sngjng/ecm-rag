@@ -87,6 +87,38 @@ def build_document_diagram(graph: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
+def build_summary_diagram(
+    graph: dict[str, Any], chunk_ids: set[str],
+) -> dict[str, Any] | None:
+    """선택 문서에서 근거가 확인되는 주요 관계만 요약용 그림에 포함한다."""
+    relations = []
+    pairs = set()
+    entity_ids = set()
+    for relation in graph.get("relations", []):
+        source = str(relation["source_entity_id"])
+        target = str(relation["target_entity_id"])
+        pair = frozenset((source, target))
+        if (source == target or pair in pairs or relation.get("relation_type") == "related_to"
+                or not chunk_ids.intersection(relation.get("evidence_chunk_ids") or [])):
+            continue
+        pairs.add(pair)
+        entity_ids.update((source, target))
+        # 관계 설명과 엔터티 속성은 버전 사이에 공유되므로 관계 유형만 표시한다.
+        relations.append(dict(relation, description=""))
+        if len(relations) == 8:
+            break
+    if len(relations) < 2:
+        return None
+    entities = [
+        dict(entity, description="", properties={}) for entity in graph.get("entities", [])
+        if str(entity["entity_id"]) in entity_ids
+    ]
+    diagram = build_document_diagram({"entities": entities, "relations": relations})
+    if not diagram or len(diagram["edges"]) < 2:
+        return None
+    return {**diagram, "description": "선택한 문서 버전의 원문 청크에 근거한 주요 관계입니다."}
+
+
 def graph_context_text(graph: dict[str, Any]) -> str:
     """LLM 답변 근거에 추가할 관계 문장을 만든다."""
     entities = {
