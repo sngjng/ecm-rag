@@ -8,10 +8,12 @@ from typing import Any
 
 from service.config import get_settings
 from service.document_diagram import build_answer_diagram, graph_context_text
+from service.followup_scope import parse_followup_scope
 from service.llm import SYSTEM_PROMPT, LlmGenerationError, LlmUsage, generate_answer
+from service.repositories.assets import get_version_registrations
+from service.repositories.knowledge_graph import fetch_subgraph
 from service.schemas import ChatRequest
 from service.search import search
-from service.repositories.knowledge_graph import fetch_subgraph
 
 
 logger = logging.getLogger(__name__)
@@ -78,6 +80,8 @@ def answer_documents(request: ChatRequest) -> dict[str, Any]:
     usage = LlmUsage() if request.conversational_search else None
     interpreted_query = None
     search_query = request.query
+    search_scope = None
+    scoped_version_ids = None
 
     def run_llm(*args, **options):
         nonlocal llm_seconds
@@ -108,6 +112,7 @@ def answer_documents(request: ChatRequest) -> dict[str, Any]:
                 if complete and input_rate is not None and output_rate is not None else None)
         return {
             "interpreted_query": interpreted_query,
+            **({"search_scope": search_scope} if search_scope is not None else {}),
             "metrics": {
                 "model": getattr(llm_settings, "model", None) if llm_seconds else None,
                 "total_ms": round((perf_counter() - started) * 1000),
@@ -120,13 +125,78 @@ def answer_documents(request: ChatRequest) -> dict[str, Any]:
             },
         }
 
+    def empty_answer(message: str, status: str = "out_of_scope") -> dict:
+        return {
+            "answer": message,
+            "generation_status": status,
+            "evidence_status": "insufficient",
+            "notices": [],
+            "results": [],
+            "diagram": None,
+            "preferred_asset_ids_applied": [str(asset_id) for asset_id in request.preferred_asset_ids],
+            **conversation_details(),
+        }
+
+    if usage is not None and request.document_version_id is None and (request.history or request.previous_results):
+        scope = parse_followup_scope(
+            request.query,
+            (message.content for message in reversed(request.history) if message.role == "user"),
+            request.pending_scope_query,
+        )
+        if scope:
+            if scope.clarification:
+                response = empty_answer(scope.clarification, "clarification_required")
+                if scope.needs_year:
+                    response["pending_scope_query"] = request.query
+                return response
+
+            previous = {result.number: result.version_id for result in request.previous_results}
+            if not previous:
+                return empty_answer("먼저 문서를 검색해 주세요. 직전 검색 결과에서 대상 문서를 선택할 수 있습니다.", "clarification_required")
+            if missing := [number for number in scope.citations if number not in previous]:
+                numbers = ", ".join(f"[{number}]" for number in missing)
+                return empty_answer(f"직전 검색 결과에 {numbers} 번호가 없습니다. 화면에 표시된 인용 번호를 확인해 주세요.", "clarification_required")
+
+            criteria = ["직전 검색 결과"]
+            matching = [previous[number] for number in scope.citations] if scope.citations else previous.values()
+            if scope.citations:
+                criteria.append("인용 번호 " + ", ".join(f"[{number}]" for number in scope.citations))
+            if scope.registered_from:
+                criteria.append(f"{scope.registered_from.isoformat()}부터 등록")
+            if scope.latest:
+                criteria.append("등록일시 기준 최신 1건")
+
+            registrations = get_version_registrations(list(dict.fromkeys(matching)))
+            eligible = [
+                row for row in registrations.values()
+                if (request.include_obsolete or not settings.retrieval.approved_versions_only
+                    or row["lifecycle_status"] == "approved")
+                and (scope.registered_from is None or row["registered_date"] >= scope.registered_from)
+            ]
+            if scope.latest and eligible:
+                eligible = [max(eligible, key=lambda row: (row["registered_at"], row["version_id"]))]
+            scoped_version_ids = [row["version_id"] for row in eligible]
+            search_scope = {
+                "criteria": criteria,
+                "documents": [
+                    {"title": row["title"] or row["source_filename"], "registered_date": row["registered_date"]}
+                    for row in eligible
+                ],
+            }
+            if not scoped_version_ids:
+                return empty_answer("직전 검색 결과에 요청한 조건을 만족하는 문서가 없습니다.")
+            search_query = interpreted_query = scope.query
+
     if usage is not None and request.history:
         history = [message.model_copy(update={
             "content": message.content[:240 if message.role == "user" else 440],
         }) for message in request.history[-4:]]
         try:
+            prompt = FOLLOWUP_PROMPT
+            if scoped_version_ids is not None:
+                prompt += " 문서 번호·등록일·최신 문서 선택만 요청하면 직전 질문에서 실제로 찾으려던 주제와 내용을 검색 질문으로 복원하세요."
             question = run_llm(
-                request.query, [], history, system_prompt=FOLLOWUP_PROMPT,
+                search_query, [], history, system_prompt=prompt,
                 require_full_context=True, max_output_tokens=160,
             )
             question = " ".join(question.split()).strip('"')
@@ -149,25 +219,15 @@ def answer_documents(request: ChatRequest) -> dict[str, Any]:
         limit=limit,
         preferred_asset_ids=request.preferred_asset_ids,
         document_version_id=request.document_version_id,
+        **({"scoped_version_ids": scoped_version_ids} if scoped_version_ids is not None else {}),
     )
     if not results:
-        return {
-            "answer": (
-                "선택한 문서에서 질문과 관련된 근거를 찾지 못했습니다."
-                if request.document_version_id else
-                "등록된 문서에서 질문과 관련된 내용을 찾지 못했습니다. "
-                "본 서비스는 등록 문서와 관련된 질문에만 답변할 수 있습니다."
-            ),
-            "generation_status": "out_of_scope",
-            "evidence_status": "insufficient",
-            "notices": [],
-            "results": [],
-            "diagram": None,
-            "preferred_asset_ids_applied": [
-                str(asset_id) for asset_id in request.preferred_asset_ids
-            ],
-            **conversation_details(),
-        }
+        return empty_answer(
+            "선택한 문서에서 질문과 관련된 근거를 찾지 못했습니다."
+            if request.document_version_id or scoped_version_ids is not None else
+            "등록된 문서에서 질문과 관련된 내용을 찾지 못했습니다. "
+            "본 서비스는 등록 문서와 관련된 질문에만 답변할 수 있습니다."
+        )
     related_unavailable = False
     related = []
     if request.document_version_id and request.include_related_documents and limit >= 2:
@@ -208,6 +268,12 @@ def answer_documents(request: ChatRequest) -> dict[str, Any]:
                     if related else
                     "사실과 출처는 이번 요청의 선택 문서 근거에서만 인용하세요."
                 ),
+            )
+        elif scoped_version_ids is not None:
+            answer = run_llm(
+                search_query, results, request.history,
+                system_prompt=SYSTEM_PROMPT + "\n대화 이력은 질문의 문맥으로만 사용하세요. "
+                "이번에 제공된 검색 근거에 없는 이전 답변이나 다른 문서의 내용은 인용하지 마세요.",
             )
         else:
             answer = run_llm(search_query, results, request.history)

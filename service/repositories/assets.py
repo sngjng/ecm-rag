@@ -386,10 +386,13 @@ def get_version_registrations(version_ids: list[UUID]) -> dict[UUID, dict[str, A
         return {}
     with connect() as conn:
         rows = conn.execute(
-            """SELECT v.version_id, upload.employee_name AS uploader_name,
+            """SELECT v.version_id, a.title, v.source_filename, v.lifecycle_status,
+                      upload.employee_name AS uploader_name,
+                      COALESCE(upload.created_at, v.created_at) AS registered_at,
                       (COALESCE(upload.created_at, v.created_at) AT TIME ZONE 'Asia/Seoul')::date
                           AS registered_date
                  FROM asset_versions v
+                 JOIN assets a ON a.asset_id=v.asset_id
                  LEFT JOIN LATERAL (
                      SELECT u.employee_name, u.created_at
                        FROM upload_audit u
@@ -397,7 +400,7 @@ def get_version_registrations(version_ids: list[UUID]) -> dict[UUID, dict[str, A
                       ORDER BY u.created_at, u.audit_id
                       LIMIT 1
                  ) upload ON true
-                WHERE v.version_id=ANY(%s)""",
+                WHERE v.version_id=ANY(%s) AND a.deleted_at IS NULL""",
             (version_ids,),
         ).fetchall()
     return {row["version_id"]: row for row in rows}

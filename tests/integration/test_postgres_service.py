@@ -105,6 +105,8 @@ def test_health_auth_and_asset_crud(client, auth_headers):
 
 def test_upload_worker_pgvector_search_roundtrip(client, auth_headers):
     from service.repositories import jobs
+    from service.schemas import UploadSearchRequest
+    from service.search import search_by_uploader
     from service.worker import process
 
     content = (
@@ -145,6 +147,10 @@ def test_upload_worker_pgvector_search_roundtrip(client, auth_headers):
     assert results
     assert results[0]["title"] == "전자결재 연계 운영지침"
     assert "문서 자산" in results[0]["content"]
+
+    matched = search_by_uploader(UploadSearchRequest(search_term="GUIDE.TXT"))["results"]
+    assert [result["source_filename"] for result in matched] == ["ecm-guide.txt"]
+    assert search_by_uploader(UploadSearchRequest(search_term="ecm_guide"))["results"] == []
 
     # 실제 pgvector 컬럼에 설정 차원과 동일한 벡터가 저장됐는지 확인한다.
     from service.config import get_settings

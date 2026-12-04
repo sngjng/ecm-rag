@@ -108,6 +108,7 @@ class SearchRequest(BaseModel):
 class UploadSearchCursor(BaseModel):
     uploaded_at: AwareDatetime
     asset_id: UUID
+    sort_value: str | None = None
 
 
 class UploadSearchRequest(BaseModel):
@@ -115,6 +116,8 @@ class UploadSearchRequest(BaseModel):
     asset_type: AssetType | None = None
     registered_from: date | None = None
     registered_to: date | None = None
+    sort_by: Literal["title", "asset_type", "registered_date"] = "registered_date"
+    sort_direction: Literal["asc", "desc"] = "desc"
     limit: int = Field(default=30, ge=1, le=200)
     cursor: UploadSearchCursor | None = None
 
@@ -122,7 +125,9 @@ class UploadSearchRequest(BaseModel):
     def require_search_filter(self) -> UploadSearchRequest:
         self.search_term = self.search_term.strip()
         if not self.search_term:
-            raise ValueError("검색조건을 입력해 주세요")
+            raise ValueError("통합검색에 검색어를 입력해 주세요")
+        if self.cursor and self.sort_by != "registered_date" and self.cursor.sort_value is None:
+            raise ValueError("현재 정렬 기준의 페이지 정보가 필요합니다")
         if (
             self.registered_from and self.registered_to
             and self.registered_from > self.registered_to
@@ -138,6 +143,11 @@ class ChatHistoryMessage(BaseModel):
     content: str = Field(min_length=1, max_length=4000)
 
 
+class PreviousSearchResult(BaseModel):
+    number: int = Field(ge=1, le=200)
+    version_id: UUID
+
+
 class ChatRequest(SearchRequest):
     """문서 검색과 근거 기반 답변 생성을 한 번에 요청한다."""
 
@@ -145,6 +155,8 @@ class ChatRequest(SearchRequest):
     # 대화형 후속 질문에서 직전 답변의 문서를 우선 검색한다. 하드 필터가 아니므로
     # 새 주제가 명확하면 전체 문서 검색 결과가 계속 상위에 올 수 있다.
     preferred_asset_ids: list[UUID] = Field(default_factory=list, max_length=5)
+    previous_results: list[PreviousSearchResult] = Field(default_factory=list, max_length=200)
+    pending_scope_query: str | None = Field(default=None, max_length=4000)
     document_version_id: UUID | None = None
     include_related_documents: bool = False
     # 문서 조회 화면에서만 true로 요청한다. 관계형 내용이 아니면 diagram은 null이다.

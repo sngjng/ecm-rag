@@ -1,5 +1,5 @@
 """검색 근거 유형에 따른 답변 안내 문구 테스트."""
-from datetime import date
+from datetime import date, datetime, timezone
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -95,6 +95,67 @@ def test_followup_falls_back_to_original_query_when_rewrite_fails():
     assert response["interpreted_query"] is None
     assert response["metrics"]["prompt_tokens"] is None
     assert response["metrics"]["estimated_cost_krw"] is None
+
+
+def test_followup_limits_search_to_requested_previous_versions():
+    version_ids = [uuid4() for _ in range(4)]
+    registration_times = [(2024, 12, 31, 23), (2025, 3, 15, 10), (2025, 3, 15, 12), (2025, 4, 1, 10)]
+    registrations = {
+        version_id: {
+            "version_id": version_id, "title": f"문서 {index + 1}", "source_filename": "guide.txt",
+            "registered_date": date(*registered[:3]),
+            "registered_at": datetime(*registered, tzinfo=timezone.utc),
+            "lifecycle_status": "draft" if index == 3 else "approved",
+        }
+        for index, (version_id, registered) in enumerate(zip(version_ids, registration_times))
+    }
+    settings = SimpleNamespace(
+        models=SimpleNamespace(llm=SimpleNamespace(context_top_k=8)),
+        retrieval=SimpleNamespace(approved_versions_only=True),
+        graph_rag=SimpleNamespace(enabled=False),
+    )
+    for query, pending_query, expected in [
+        ("2025년 이후 등록된 최신문서만 검색해줘", None, [version_ids[2]]),
+        ("2025년 3월 15일 이후 등록된 문서만", None, version_ids[1:3]),
+        ("가장 최신 문서만", None, [version_ids[2]]),
+        ("검색된 결과 중 [1]번 문서 내용으로만 검색해줘", None, [version_ids[0]]),
+        ("2025년", "3월 15일 이후 등록된 문서만", version_ids[1:3]),
+    ]:
+        request = ChatRequest(
+            query=query, conversational_search=True, pending_scope_query=pending_query,
+            previous_results=[{"number": index, "version_id": version_id} for index, version_id in enumerate(version_ids, 1)],
+            history=[{"role": "user", "content": "장비의 재기동 절차를 알려줘"}],
+        )
+        with (
+            patch("service.answering.get_settings", return_value=settings),
+            patch("service.answering.get_version_registrations", side_effect=lambda ids: {
+                version_id: registrations[version_id] for version_id in ids
+            }),
+            patch("service.answering.search", return_value=[{"version_id": expected[0]}]) as retrieve,
+            patch("service.answering.generate_answer", side_effect=["장비의 재기동 절차", "절차를 확인하세요 [1]."]),
+        ):
+            response = answer_documents(request)
+        assert retrieve.call_args.kwargs["scoped_version_ids"] == expected
+        assert response["search_scope"]["documents"][0]["title"] == registrations[expected[0]]["title"]
+
+
+def test_followup_asks_for_year_or_valid_citation_without_searching():
+    settings = SimpleNamespace(models=SimpleNamespace(llm=SimpleNamespace(context_top_k=8)))
+    for query in ("3월 15일 이후 등록된 문서만", "검색 결과 중 9번 문서만"):
+        with (
+            patch("service.answering.get_settings", return_value=settings),
+            patch("service.answering.search") as retrieve,
+            patch("service.answering.generate_answer") as generate,
+        ):
+            response = answer_documents(ChatRequest(
+                query=query, conversational_search=True,
+                previous_results=[{"number": 1, "version_id": uuid4()}],
+                history=[{"role": "user", "content": "재기동 절차를 알려줘"}],
+            ))
+        assert response["generation_status"] == "clarification_required"
+        assert response.get("pending_scope_query") == (query if query.startswith("3월") else None)
+        retrieve.assert_not_called()
+        generate.assert_not_called()
 
 
 class AnswerNoticeTests(unittest.TestCase):

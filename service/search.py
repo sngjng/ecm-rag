@@ -86,6 +86,7 @@ def _filters(
     include_obsolete: bool,
     document_version_id: UUID | None = None,
     exclude_asset_id: UUID | None = None,
+    scoped_version_ids: list[UUID] | None = None,
 ) -> tuple[str, tuple]:
     """모든 검색 lane에 동일하게 적용할 ECM 메타데이터/수명주기 필터를 만든다.
 
@@ -94,7 +95,8 @@ def _filters(
     """
     retrieval = get_settings().retrieval
     require_current = (
-        retrieval.current_versions_only and not include_obsolete and document_version_id is None
+        retrieval.current_versions_only and not include_obsolete
+        and document_version_id is None and scoped_version_ids is None
     )
     require_approved = retrieval.approved_versions_only and not include_obsolete
     statement = """
@@ -111,9 +113,14 @@ def _filters(
         not require_current, not require_approved,
     )
     if document_version_id is not None:
-        return statement + " AND v.version_id=%s", (*values, document_version_id)
+        statement += " AND v.version_id=%s"
+        values = (*values, document_version_id)
+    if scoped_version_ids is not None:
+        statement += " AND v.version_id=ANY(%s::uuid[])"
+        values = (*values, scoped_version_ids)
     if exclude_asset_id is not None:
-        return statement + " AND a.asset_id<>%s", (*values, exclude_asset_id)
+        statement += " AND a.asset_id<>%s"
+        values = (*values, exclude_asset_id)
     return statement, values
 
 
@@ -359,6 +366,7 @@ def _rerank_candidates(
 
 def _fetch_neighbor_content(
     conn: Any, by_id: dict[str, dict], selected: list[str], document_version_id: UUID | None = None,
+    scoped_version_ids: list[UUID] | None = None,
 ) -> dict[str, str]:
     neighbor_ids: set[str] = set()
     for chunk_id in selected:
@@ -372,8 +380,9 @@ def _fetch_neighbor_content(
     rows = conn.execute(
         """SELECT c.chunk_id, c.display_content FROM chunks c JOIN assets a USING(asset_id)
            WHERE c.chunk_id=ANY(%s) AND a.deleted_at IS NULL
-             AND (%s::uuid IS NULL OR c.version_id=%s)""",
-        (list(neighbor_ids), document_version_id, document_version_id),
+             AND (%s::uuid IS NULL OR c.version_id=%s)
+             AND (%s::uuid[] IS NULL OR c.version_id=ANY(%s::uuid[]))""",
+        (list(neighbor_ids), document_version_id, document_version_id, scoped_version_ids, scoped_version_ids),
     ).fetchall()
     return {row["chunk_id"]: row["display_content"] for row in rows}
 
@@ -382,14 +391,30 @@ def search_by_uploader(request: UploadSearchRequest) -> dict[str, Any]:
     """업로드 이력과 실제 버전을 연결하고 자산당 최신 일치 결과 한 건을 조회한다."""
     retrieval = get_settings().retrieval
     page_size = min(request.limit, retrieval.max_limit)
-    cursor_time = request.cursor.uploaded_at if request.cursor else None
-    cursor_asset_id = request.cursor.asset_id if request.cursor else None
-    # LIKE 메타문자는 리터럴로 검색하고 pg_trgm 인덱스를 사용할 수 있게 한다.
+    title_expression = "COALESCE(NULLIF(title, ''), source_filename)"
+    sort_expression = {"title": f"lower({title_expression})", "asset_type": "lower(asset_type_label)"}.get(
+        request.sort_by,
+    )
+    direction, comparison = ("ASC", ">") if request.sort_direction == "asc" else ("DESC", "<")
+    order_by = f"uploaded_at {direction}, asset_id {direction}"
+    if sort_expression:
+        order_by = f"{sort_expression} {direction}, {order_by}"
+
+    cursor_filter = ""
+    cursor_params: tuple = ()
+    if cursor := request.cursor:
+        cursor_params = (cursor.uploaded_at, cursor.asset_id)
+        if sort_expression:
+            cursor_filter = f"WHERE ({sort_expression}, uploaded_at, asset_id) {comparison} (lower(%s::text), %s, %s)"
+            cursor_params = (cursor.sort_value, *cursor_params)
+        else:
+            cursor_filter = f"WHERE (uploaded_at, asset_id) {comparison} (%s, %s)"
+    # LIKE 메타문자는 부서명이나 파일명에 포함된 리터럴로 검색한다.
     escaped_term = request.search_term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     pattern = f"%{escaped_term}%"
     with connect() as conn:
         rows = conn.execute(
-            """WITH matches AS (
+            f"""WITH matches AS (
                    SELECT DISTINCT ON (a.asset_id)
                        a.asset_id, a.asset_type, t.label AS asset_type_label, t.parser_type,
                        a.title, a.vendor, a.product, a.system_name,
@@ -408,7 +433,8 @@ def search_by_uploader(request: UploadSearchRequest) -> dict[str, Any]:
                      AND (lower(u.employee_id)=lower(%s)
                           OR u.employee_name ILIKE %s
                           OR u.department ILIKE %s
-                          OR u.upper_department ILIKE %s)
+                          OR u.upper_department ILIKE %s
+                          OR v.source_filename ILIKE %s)
                      AND (%s::date IS NULL OR
                           u.created_at >= (%s::date::timestamp AT TIME ZONE 'Asia/Seoul'))
                      AND (%s::date IS NULL OR
@@ -417,8 +443,8 @@ def search_by_uploader(request: UploadSearchRequest) -> dict[str, Any]:
                    ORDER BY a.asset_id, u.created_at DESC, u.audit_id DESC
                ), result_page AS (
                    SELECT * FROM matches
-                   WHERE %s::timestamptz IS NULL OR (uploaded_at, asset_id) < (%s, %s)
-                   ORDER BY uploaded_at DESC, asset_id DESC
+                   {cursor_filter}
+                   ORDER BY {order_by}
                    LIMIT %s
                )
                SELECT result_page.*, preview.content
@@ -427,14 +453,14 @@ def search_by_uploader(request: UploadSearchRequest) -> dict[str, Any]:
                    SELECT left(c.display_content, 600) AS content FROM chunks c
                    WHERE c.version_id=result_page.version_id ORDER BY c.chunk_seq LIMIT 1
                ) preview ON true
-               ORDER BY uploaded_at DESC, asset_id DESC""",
+               ORDER BY {order_by}""",
             (
                 request.asset_type, request.asset_type,
                 not retrieval.current_versions_only, not retrieval.approved_versions_only,
-                request.search_term, pattern, pattern, pattern,
+                request.search_term, pattern, pattern, pattern, pattern,
                 request.registered_from, request.registered_from,
                 request.registered_to, request.registered_to,
-                cursor_time, cursor_time, cursor_asset_id, page_size + 1,
+                *cursor_params, page_size + 1,
             ),
         ).fetchall()
     results = rows[:page_size]
@@ -442,6 +468,10 @@ def search_by_uploader(request: UploadSearchRequest) -> dict[str, Any]:
     if len(rows) > page_size:
         last = results[-1]
         next_cursor = {"uploaded_at": last["uploaded_at"], "asset_id": last["asset_id"]}
+        if request.sort_by == "title":
+            next_cursor["sort_value"] = last["title"] or last["source_filename"]
+        elif request.sort_by == "asset_type":
+            next_cursor["sort_value"] = last["asset_type_label"]
     return {"results": results, "next_cursor": next_cursor}
 
 
@@ -457,15 +487,18 @@ def search(
     preferred_asset_ids: list[UUID] | None = None,
     document_version_id: UUID | None = None,
     exclude_asset_id: UUID | None = None,
+    scoped_version_ids: list[UUID] | None = None,
 ) -> list[dict]:
     """검색 후보를 생성·융합하고 화면/LLM이 사용할 근거 메타데이터를 반환한다."""
+    if scoped_version_ids == []:
+        return []
     settings = get_settings()
     retrieval = settings.retrieval
     limit = limit or retrieval.default_limit
     limit = min(limit, retrieval.max_limit)
     filter_sql, filter_values = _filters(
         asset_type, system_name, vendor, product, include_obsolete,
-        document_version_id, exclude_asset_id,
+        document_version_id, exclude_asset_id, scoped_version_ids,
     )
     # 원격 embedding은 DB 연결을 대여하기 전에 끝낸다. 모델 서버 지연이 PostgreSQL
     # connection 점유 시간으로 이어지지 않는다.
@@ -477,7 +510,7 @@ def search(
         )
         global_lanes, vector_distances = _retrieve_lanes(
             conn, query, query_vector, filter_sql, filter_values, settings,
-            exact_vector=document_version_id is not None,
+            exact_vector=document_version_id is not None or scoped_version_ids is not None,
         )
         lanes = list(global_lanes)
 
@@ -485,7 +518,8 @@ def search(
         # 전체 lane도 항상 남기므로 새로운 시스템명·문서명이 명확한 질문은 전역 결과가
         # 우선할 수 있고, "그 문서의 재기동 방법" 같은 후속 질문은 이전 문서가 앞선다.
         preferred_asset_ids = (
-            list(dict.fromkeys(preferred_asset_ids or []))[:5] if document_version_id is None else []
+            list(dict.fromkeys(preferred_asset_ids or []))[:5]
+            if document_version_id is None and scoped_version_ids is None else []
         )
         if preferred_asset_ids:
             preferred_sql, preferred_values = _preferred_filters(
@@ -522,7 +556,7 @@ def search(
     neighbors: dict[str, str] = {}
     if retrieval.expand_neighbors and selected:
         with connect() as conn:
-            neighbors = _fetch_neighbor_content(conn, by_id, selected, document_version_id)
+            neighbors = _fetch_neighbor_content(conn, by_id, selected, document_version_id, scoped_version_ids)
 
     results = []
     preferred_asset_id_values = {

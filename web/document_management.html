@@ -66,6 +66,12 @@
     table { width: 100%; min-width: 860px; border-collapse: collapse; font-size: 14px; }
     th, td { padding: 11px 13px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
     th { white-space: nowrap; background: var(--subtle); }
+    .column-sort {
+      display: inline-flex; min-height: 0; align-items: center; gap: 6px;
+      padding: 0; border: 0; background: transparent; font-weight: inherit;
+    }
+    .column-sort span { color: var(--muted); font-size: 11px; }
+    th[aria-sort] .column-sort span, .column-sort:hover { color: var(--accent); }
     td:first-child { width: 31%; overflow-wrap: anywhere; }
     tbody tr:hover { background: var(--subtle); }
     .filename { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; }
@@ -107,7 +113,7 @@
   <main class="shell">
     <h1 class="page-title">문서 관리</h1>
     <form id="document-filters" class="filters">
-      <label><span>검색조건 <span class="required-mark" aria-hidden="true">*</span></span><input name="search_term" type="search" maxlength="200" placeholder="팀명, 상위부서명, 사번 또는 이름" required /></label>
+      <label><span>통합검색 <span class="required-mark" aria-hidden="true">*</span></span><input name="search_term" type="search" maxlength="200" placeholder="팀명, 상위부서명, 사번, 이름, 파일명" required /></label>
       <label>자산유형 <select name="asset_type"><option value="">전체 유형</option></select></label>
       <label>등록 시작일 <input name="registered_from" type="date" /></label>
       <label>등록 종료일 <input name="registered_to" type="date" /></label>
@@ -118,11 +124,22 @@
       <div class="grid-header"><h2 id="grid-title">등록 문서</h2><p id="grid-status" role="status"></p></div>
       <div id="document-grid" class="table-scroll" tabindex="0" aria-label="등록 문서 목록">
         <table>
-          <thead><tr><th scope="col">문서명</th><th scope="col">자산유형</th><th scope="col">업로더</th><th scope="col">업로드 조직</th><th scope="col">등록일자</th><th scope="col">버전</th><th scope="col">원문</th><th scope="col">관리</th></tr></thead>
+          <thead>
+            <tr>
+              <th scope="col"><button class="column-sort" type="button" data-sort-by="title">문서명 <span aria-hidden="true">↕</span></button></th>
+              <th scope="col"><button class="column-sort" type="button" data-sort-by="asset_type">자산유형 <span aria-hidden="true">↕</span></button></th>
+              <th scope="col">업로더</th>
+              <th scope="col">업로드 조직</th>
+              <th scope="col" aria-sort="descending"><button class="column-sort" type="button" data-sort-by="registered_date">등록일자 <span aria-hidden="true">▼</span></button></th>
+              <th scope="col">버전</th>
+              <th scope="col">원문</th>
+              <th scope="col">관리</th>
+            </tr>
+          </thead>
           <tbody id="document-rows"></tbody>
         </table>
       </div>
-      <p id="empty-state" class="empty">검색조건을 입력한 뒤 조회해 주세요.</p>
+      <p id="empty-state" class="empty">통합검색에 검색어를 입력한 뒤 조회해 주세요.</p>
       <nav id="pagination" class="pagination" aria-label="문서 목록 페이지" hidden>
         <button id="previous-page" type="button">이전</button><span id="page-number"></span><button id="next-page" type="button">다음</button>
       </nav>
@@ -141,8 +158,27 @@
     const previous = document.querySelector("#previous-page");
     const next = document.querySelector("#next-page");
     const pageNumber = document.querySelector("#page-number");
+    const sortButtons = grid.querySelectorAll("[data-sort-by]");
     const typeLabels = { document: "일반 문서", incident: "장애 사례", error_trace: "오류 로그", source_code: "소스 코드" };
-    let current = { filters: {}, cursors: [], nextCursor: null };
+    let current = {
+      filters: { sort_by: "registered_date", sort_direction: "desc" },
+      cursors: [],
+      nextCursor: null,
+    };
+
+    function showSort({ sort_by, sort_direction }) {
+      for (const button of sortButtons) {
+        const column = button.closest("th");
+        const indicator = button.querySelector("span");
+        if (button.dataset.sortBy === sort_by) {
+          column.setAttribute("aria-sort", sort_direction === "asc" ? "ascending" : "descending");
+          indicator.textContent = sort_direction === "asc" ? "▲" : "▼";
+        } else {
+          column.removeAttribute("aria-sort");
+          indicator.textContent = "↕";
+        }
+      }
+    }
 
     function showError(message) {
       error.textContent = message;
@@ -259,8 +295,9 @@
         if (!response.ok) throw new Error(typeof payload.detail === "string" ? payload.detail : "문서 목록을 조회하지 못했습니다.");
         rows.replaceChildren(...payload.results.map(documentRow));
         empty.hidden = payload.results.length > 0;
-        empty.textContent = "검색조건에 맞는 등록 문서가 없습니다.";
+        empty.textContent = "검색어에 맞는 등록 문서가 없습니다.";
         current = { filters, cursors, nextCursor: payload.next_cursor };
+        showSort(filters);
         gridStatus.textContent = [notice, `현재 페이지 ${payload.results.length}건`].filter(Boolean).join(" ");
         pageNumber.textContent = `${cursors.length}페이지`;
         pagination.hidden = cursors.length === 1 && !payload.next_cursor;
@@ -281,16 +318,30 @@
       const from = form.elements.registered_from;
       const to = form.elements.registered_to;
       if (!term.value.trim()) {
-        showError("검색조건을 입력해 주세요.");
+        showError("통합검색에 검색어를 입력해 주세요.");
         term.focus();
       } else if (from.value && to.value && from.valueAsNumber > to.valueAsNumber) {
         showError("등록 시작일은 종료일보다 늦을 수 없습니다.");
         to.focus();
       } else {
-        loadPage({ search_term: term.value.trim(), asset_type: form.elements.asset_type.value || null, registered_from: from.value || null,
+        loadPage({ ...current.filters, search_term: term.value.trim(), asset_type: form.elements.asset_type.value || null, registered_from: from.value || null,
           registered_to: to.value || null }, [null]);
       }
     });
+    for (const button of sortButtons) {
+      button.addEventListener("click", () => {
+        if (submit.disabled) return;
+        const sortBy = button.dataset.sortBy;
+        const sortDirection = current.filters.sort_by === sortBy && current.filters.sort_direction === "asc"
+          ? "desc" : "asc";
+        const filters = { ...current.filters, sort_by: sortBy, sort_direction: sortDirection };
+        if (current.cursors.length) loadPage(filters, [null]);
+        else {
+          current.filters = filters;
+          showSort(filters);
+        }
+      });
+    }
     previous.addEventListener("click", () => loadPage(current.filters, current.cursors.slice(0, -1)));
     next.addEventListener("click", () => loadPage(current.filters, [...current.cursors, current.nextCursor]));
 
