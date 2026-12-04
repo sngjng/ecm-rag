@@ -27,7 +27,7 @@ def _require_document_version(asset_id: UUID, version_id: UUID) -> dict:
     version = assets.get_version(asset_id, version_id)
     if not version:
         raise HTTPException(404, "문서 버전을 찾을 수 없습니다")
-    if version["asset_type"] != "document":
+    if version.get("parser_type", version["asset_type"]) != "document":
         raise HTTPException(400, "Markdown은 문서 자산만 지원합니다")
     return version
 
@@ -57,7 +57,10 @@ def _markdown_from_chunks(asset_id: UUID, version_id: UUID) -> str:
 @router.post("", status_code=status.HTTP_201_CREATED, dependencies=[Depends(authorize_uploader)])
 def create_asset(payload: AssetCreate):
     """파일 없이 메타데이터 Asset을 먼저 생성한다."""
-    return assets.create_asset(payload)
+    try:
+        return assets.create_asset(payload)
+    except assets.InactiveAssetTypeError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @router.get("")

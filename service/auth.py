@@ -42,7 +42,7 @@ def authenticate(
     # 자동화 테스트 전용 provider다. 운영 profile에서 사용하지 않는다.
     if settings.provider == "development_stub":
         # 로컬/자동화 시험 전용 계정이다. 운영 profile은 반드시 java_command를 사용한다.
-        if employee_id != "test" or password != "test":
+        if employee_id.lower() != "test" or password != "test":
             raise HTTPException(401, "사번 또는 비밀번호가 올바르지 않습니다")
         return EmployeeIdentity(
             employee_id="test",
@@ -53,12 +53,13 @@ def authenticate(
             roles=["uploader"],
         )
 
-    # 향후 로그인 구현은 service/login.py 한 곳에만 작성한다. route와 세션 발급 코드는
-    # 변경하지 않아도 되며, 순환 import를 피하기 위해 선택된 경우에만 가져온다.
+    # EAI 로그인 구현은 추후 배치할 login.py의 login_call 한 곳에만 둔다. 브라우저는
+    # FastAPI endpoint를 호출하며 이 gateway가 클라이언트 IP까지 함께 전달한다.
+    # 인증이 비활성화된 환경에서는 외부 login.py를 import하지 않는다.
     if settings.provider == "python_module":
-        from service.login import authenticate_employee
+        from service.login_adapter import authenticate_with_login_module
 
-        return authenticate_employee(employee_id, password, client_ip)
+        return authenticate_with_login_module(employee_id, password, client_ip)
 
     if not settings.java_command.strip():
         raise HTTPException(503, "사내 로그인 연동 모듈이 설정되지 않았습니다")

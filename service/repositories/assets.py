@@ -19,6 +19,10 @@ from service.db import connect, connection_lease
 from service.schemas import AssetCreate, AssetUpdate, RelationCreate
 
 
+class InactiveAssetTypeError(ValueError):
+    """신규 등록에 사용할 수 없는 자산 유형이다."""
+
+
 @dataclass
 class UploadLock:
     """session advisory lock과 그 연결의 pool lease를 함께 보관한다."""
@@ -73,6 +77,11 @@ def create_asset(payload: AssetCreate) -> dict[str, Any]:
     """논리 문서 자산의 식별자와 업무 메타데이터를 생성한다."""
     asset_id = uuid4()
     with connect() as conn:
+        if not conn.execute(
+            "SELECT 1 FROM asset_types WHERE code=%s AND archived_at IS NULL FOR SHARE",
+            (payload.asset_type,),
+        ).fetchone():
+            raise InactiveAssetTypeError("사용할 수 없는 자산 유형입니다. 유형 목록을 다시 확인해 주세요.")
         return conn.execute(
             """INSERT INTO assets (asset_id, asset_type, subtype, title, vendor, product,
                    system_name, service_name, component, owner_org, security_level, metadata)
@@ -126,10 +135,10 @@ def count_assets_by_type() -> dict[str, int]:
     }
     with connect() as conn:
         rows = conn.execute(
-            """SELECT asset_type, count(*) AS count
-                 FROM assets
-                WHERE deleted_at IS NULL
-                GROUP BY asset_type"""
+            """SELECT t.parser_type AS asset_type, count(*) AS count
+                 FROM assets a JOIN asset_types t ON t.code=a.asset_type
+                WHERE a.deleted_at IS NULL
+                GROUP BY t.parser_type"""
         ).fetchall()
     for row in rows:
         if row["asset_type"] in counts:
@@ -317,11 +326,15 @@ def create_version_and_job(
     """
     version_id, job_id = uuid4(), uuid4()
     with connect() as conn:
-        if not conn.execute(
-            "SELECT 1 FROM assets WHERE asset_id=%s AND deleted_at IS NULL",
+        target = conn.execute(
+            """SELECT t.archived_at FROM assets a JOIN asset_types t ON t.code=a.asset_type
+               WHERE a.asset_id=%s AND a.deleted_at IS NULL FOR SHARE OF t""",
             (UUID(str(asset_id)),),
-        ).fetchone():
+        ).fetchone()
+        if not target:
             raise LookupError("asset을 찾을 수 없습니다")
+        if target["archived_at"] is not None:
+            raise InactiveAssetTypeError("사용할 수 없는 자산 유형입니다. 유형 목록을 다시 확인해 주세요.")
         if is_current:
             conn.execute("UPDATE asset_versions SET is_current=false WHERE asset_id=%s AND is_current",
                          (UUID(str(asset_id)),))
@@ -394,9 +407,10 @@ def get_version(asset_id: UUID | str, version_id: UUID | str) -> dict[str, Any] 
     """활성 Asset에 속한 특정 버전과 원본 저장 정보를 반환한다."""
     with connect() as conn:
         return conn.execute(
-            """SELECT v.*, a.asset_type, a.title
+            """SELECT v.*, a.asset_type, t.parser_type, a.title
                  FROM asset_versions v
                  JOIN assets a USING (asset_id)
+                 JOIN asset_types t ON t.code=a.asset_type
                 WHERE v.asset_id=%s AND v.version_id=%s AND a.deleted_at IS NULL""",
             (UUID(str(asset_id)), UUID(str(version_id))),
         ).fetchone()

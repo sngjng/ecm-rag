@@ -87,6 +87,53 @@ def build_document_diagram(graph: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
+def build_answer_diagram(graph: dict[str, Any], answer: str) -> dict[str, Any] | None:
+    """답변의 한 구절에서 연결 방향과 관계 표현이 확인되는 관계만 표시한다."""
+    entities = {
+        str(entity["entity_id"]): entity for entity in graph.get("entities", [])
+    }
+    answer = re.sub(r"```[\s\S]*?```", "", answer).replace("**", "").replace("`", "")
+    clauses = re.split(r"[\n;]+|[.!?](?:\s+|$)", answer.casefold())
+    clauses = [
+        clause for clause in clauses
+        if not re.search(r"않|아니|없|못|불명|\b(?:not|never|cannot)\b", clause)
+    ]
+
+    relations = []
+    included_ids: set[str] = set()
+    for relation in graph.get("relations", []):
+        source_id = str(relation.get("source_entity_id"))
+        target_id = str(relation.get("target_entity_id"))
+        kind = relation.get("relation_type")
+        label = RELATION_LABELS.get(kind)
+        if not label or kind == "related_to" or source_id == target_id:
+            continue
+        source = str(entities.get(source_id, {}).get("canonical_name") or "").strip().casefold()
+        target = str(entities.get(target_id, {}).get("canonical_name") or "").strip().casefold()
+        if not source or not target or source == target:
+            continue
+        source_name = r"(?<![\w-])" + re.escape(source) + r"(?![a-z0-9_.-])"
+        target_name = r"(?<![\w-])" + re.escape(target) + r"(?![a-z0-9_.-])"
+        korean = rf"{source_name}(?:은|는|이|가|에서)?\s+(?:→\s*)?{target_name}(?:을|를|에|에서|로|으로|와|과|에만)?\s*(?:{label})"
+        english_kind = re.escape(kind.replace("_", " "))
+        english = rf"{source_name}\s+{english_kind}\s+{target_name}"
+        if not any(re.search(rf"(?:{korean}|{english})", clause) for clause in clauses):
+            continue
+        relations.append(dict(relation, description=""))
+        included_ids.update((source_id, target_id))
+
+    diagram = build_document_diagram({
+        "entities": [
+            dict(entity, description="", properties={}) for entity_id, entity in entities.items()
+            if entity_id in included_ids
+        ],
+        "relations": relations,
+    })
+    if diagram:
+        return {**diagram, "scope": "answer", "description": "답변에 나온 연결 관계를 표시합니다."}
+    return None
+
+
 def build_summary_diagram(
     graph: dict[str, Any], chunk_ids: set[str],
 ) -> dict[str, Any] | None:

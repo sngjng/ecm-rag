@@ -2,7 +2,8 @@
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 
 from service import auth as auth_service
 from service.auth import authenticate
@@ -33,7 +34,7 @@ def test_local_test_account_rejects_wrong_password():
 
 
 def test_python_module_provider_dispatches_to_login_module(monkeypatch):
-    """FastAPI 인증 gateway가 향후 login.py 구현 함수를 호출하는지 확인한다."""
+    """FastAPI 인증 gateway가 login.py의 login_call을 호출하는지 확인한다."""
     authentication = SimpleNamespace(provider="python_module")
     settings = SimpleNamespace(
         security=SimpleNamespace(authentication=authentication)
@@ -47,7 +48,7 @@ def test_python_module_provider_dispatches_to_login_module(monkeypatch):
         roles=["uploader"],
     )
 
-    def fake_authenticate(
+    def fake_module_authenticate(
         employee_id: str, password: str, client_ip: str | None
     ) -> EmployeeIdentity:
         assert employee_id == "E10001"
@@ -56,57 +57,43 @@ def test_python_module_provider_dispatches_to_login_module(monkeypatch):
         return expected
 
     monkeypatch.setattr(
-        "service.login.authenticate_employee", fake_authenticate
+        "service.login_adapter.authenticate_with_login_module",
+        fake_module_authenticate,
     )
     assert auth_service.authenticate("E10001", "secret", "192.168.1.50") == expected
 
 
-def test_eai_normal_response_maps_to_session_identity():
-    """제공된 정상 응답의 사번·성명·부서·상위부서를 모두 보존한다."""
-    from service.login import EaiLoginResult, _identity_from_result
+@pytest.mark.parametrize(("role", "temporary", "expected"), [
+    ("viewer", False, 403), ("uploader", True, 403), ("uploader", False, 200), ("admin", False, 200),
+])
+def test_document_management_requires_a_signed_in_uploader(monkeypatch, role, temporary, expected):
+    from service import dependencies
+    from service.api import app
+    from service.routes import search
 
-    identity = _identity_from_result(
-        EaiLoginResult(
-            transaction_error_code="00000000",
-            return_type="OK",
-            return_code="UZZ16001",
-            return_message="로그인 되었습니다.",
-            user_id="IB1020",
-            employee_number="IB1020",
-            user_name="오최나",
-            department_name="아키텍쳐팀",
-            upper_department_name="ACS센터",
-        )
-    )
+    user = {"roles": [role], "temporary_access": temporary}
+    monkeypatch.setattr(dependencies, "authorize", lambda request: user)
+    monkeypatch.setitem(app.dependency_overrides, search.authorize, lambda: user)
+    def lookup(request):
+        assert request.asset_type == "document"
+        return {"results": [], "next_cursor": None}
 
-    assert identity.employee_id == "IB1020"
-    assert identity.user_id == "IB1020"
-    assert identity.employee_name == "오최나"
-    assert identity.department == "아키텍쳐팀"
-    assert identity.upper_department == "ACS센터"
-    assert identity.roles == ["uploader"]
+    monkeypatch.setattr(search, "search_by_uploader", lookup)
+    monkeypatch.setattr(search.asset_types, "list_types", lambda **kwargs: [
+        {"code": "document", "label": "일반 문서", "archived_at": None},
+    ])
 
-
-def test_eai_rejected_response_returns_401():
-    """EAI 거래 오류 또는 return_type 실패는 일반화된 인증 실패로 반환한다."""
-    from service.login import EaiLoginResult, _identity_from_result
-
-    with pytest.raises(HTTPException) as error:
-        _identity_from_result(
-            EaiLoginResult(
-                transaction_error_code="AUTH0001",
-                return_type="FAIL",
-                return_code="",
-                return_message="internal message",
-                user_id="",
-                employee_number="",
-                user_name="",
-                department_name="",
-                upper_department_name="",
-            )
-        )
-    assert error.value.status_code == 401
-    assert "internal message" not in str(error.value.detail)
+    with TestClient(app) as client:
+        page = client.get("/document_management.html", follow_redirects=False)
+        response = client.post("/api/v1/search/uploads", json={"search_term": "운영팀", "asset_type": "document"})
+        types = client.get("/api/v1/search/uploads/asset-types")
+    assert response.status_code == expected
+    assert types.status_code == expected
+    if expected == 200:
+        assert page.status_code == 200 and "문서 관리" in page.text
+        assert types.json()["items"] == [{"code": "document", "label": "일반 문서", "archived": False}]
+    else:
+        assert page.status_code == 303 and page.headers["location"] == "/search.html"
 
 
 def test_admin_dependency_requires_admin_role(monkeypatch):
@@ -136,6 +123,43 @@ def test_admin_dependency_accepts_only_admin(monkeypatch):
     with pytest.raises(HTTPException) as error:
         dependencies.authorize_admin(object())
     assert error.value.status_code == 403
+
+
+def test_asset_type_catalog_changes_require_the_admin_role(monkeypatch):
+    from service import dependencies
+    from service.routes import admin, ingestion
+
+    calls = []
+    role = "admin"
+    monkeypatch.setattr(dependencies, "authorize", lambda request: {"roles": [role]})
+
+    def create(label, parser_type):
+        calls.append((label, parser_type))
+        return {"code": "runbook", "label": label, "parser_type": parser_type}
+
+    monkeypatch.setattr(admin.asset_types, "create_type", create)
+    monkeypatch.setattr(admin.asset_types, "rename_type", lambda code, label: {"code": code, "label": label})
+    monkeypatch.setattr(admin.asset_types, "archive_type", lambda code: code == "runbook")
+    monkeypatch.setattr(admin.asset_types, "list_types", lambda **kwargs: [
+        {"code": "runbook", "label": "운영 가이드", "parser_type": "document"},
+    ])
+    app = FastAPI()
+    app.include_router(admin.router)
+    app.include_router(ingestion.router)
+    with TestClient(app) as client:
+        url = "/admin/asset-types"
+        result = client.post(url, json={"label": " 운영 가이드 ", "parser_type": "document"})
+        assert result.status_code == 201 and result.json()["label"] == "운영 가이드"
+        assert client.post(url, json={"label": " ", "parser_type": "document"}).status_code == 422
+        assert client.patch(url + "/runbook", json={"label": "운영 절차"}).json()["label"] == "운영 절차"
+        assert client.delete(url + "/runbook").status_code == 204
+        role = "uploader"
+        assert client.patch(url + "/runbook", json={"label": "업로더 수정"}).status_code == 403
+        assert client.delete(url + "/runbook").status_code == 403
+        public = client.get("/ingestion/asset-types").json()["items"][0]
+        assert public["code"] == "runbook" and ".txt" in public["extensions"]
+
+    assert calls == [("운영 가이드", "document")]
 
 
 def test_uploader_dependency_allows_uploader_and_admin(monkeypatch):

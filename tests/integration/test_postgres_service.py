@@ -231,6 +231,65 @@ def test_upload_requires_confirmation_before_adding_existing_asset_version(clien
     assert history.json()["items"][0]["employee_name"] == "임시 사용자"
 
 
+def test_admin_assets_hide_failed_uploads_and_keep_their_jobs():
+    from uuid import uuid4
+
+    from service.db import connect
+    from service.repositories import admin, assets
+    from service.schemas import AssetCreate
+
+    pending = assets.create_asset(AssetCreate(asset_type="document", title="Pending"))
+    failed = assets.create_asset(AssetCreate(asset_type="document", title="Failed"))
+    existing = assets.create_asset(AssetCreate(asset_type="document", title="Existing"))
+    manual = assets.create_asset(AssetCreate(asset_type="document", title="Manual"))
+
+    with connect() as connection:
+        for asset, status, indexed, current in (
+            (pending, "queued", False, True),
+            (failed, "failed", False, True),
+            (existing, "completed", True, False),
+            (existing, "failed", False, True),
+        ):
+            version_id = uuid4()
+            connection.execute(
+                """INSERT INTO asset_versions (
+                       version_id, asset_id, version_label, source_filename, source_path,
+                       sha256, is_current, indexed_at
+                   ) VALUES (%s, %s, '1', 'test.txt', 'test.txt', %s, %s,
+                             CASE WHEN %s THEN now() END)""",
+                (version_id, asset["asset_id"], version_id.hex * 2, current, indexed),
+            )
+            job_id = uuid4()
+            connection.execute(
+                "INSERT INTO ingestion_jobs (job_id, version_id, status) VALUES (%s, %s, %s)",
+                (job_id, version_id, status),
+            )
+            connection.execute(
+                """INSERT INTO upload_audit (
+                       audit_id, asset_id, version_id, job_id, action, employee_id, employee_name
+                   ) VALUES (%s, %s, %s, %s, 'new_version', %s, %s)""",
+                (uuid4(), asset["asset_id"], version_id, job_id, status, status),
+            )
+
+    options = {"query": None, "asset_type": "document", "include_deleted": True}
+    visible_assets = admin.list_assets(**options, limit=10, offset=0)
+    counts = {item["asset_id"]: item["version_count"] for item in visible_assets["items"]}
+    assert counts == {pending["asset_id"]: 1, existing["asset_id"]: 1, manual["asset_id"]: 0}
+    uploaders = {item["asset_id"]: item["uploader_name"] for item in visible_assets["items"]}
+    assert uploaders == {
+        pending["asset_id"]: "queued", existing["asset_id"]: "completed", manual["asset_id"]: None,
+    }
+    assert admin.list_assets(**options, limit=1, offset=2)["total"] == 3
+    assert len(admin.list_versions(existing["asset_id"])) == 1
+    assert admin.list_versions(failed["asset_id"]) == []
+    assert admin.get_stats()["assets"] == 3
+    assert admin.get_stats()["versions"] == 2
+    assert {job["asset_id"] for job in admin.list_jobs("failed", 10, 0)["items"]} == {
+        failed["asset_id"],
+        existing["asset_id"],
+    }
+
+
 def test_similar_title_alone_does_not_require_duplicate_confirmation(client, auth_headers):
     """builder.jar와 builder-api.jar는 이름이 비슷해도 별도 Asset으로 등록한다."""
     first = client.post(
@@ -299,6 +358,37 @@ def test_exact_failed_upload_reuses_and_requeues_existing_job(client, auth_heade
             (original["asset_id"],),
         ).fetchone()
     assert counts == {"assets": 1, "versions": 1}
+
+
+def test_custom_asset_type_is_used_for_upload_and_archives_without_removing_assets(client, monkeypatch):
+    from uuid import uuid4
+
+    from service import dependencies
+    from service.repositories import jobs
+
+    user = {"employee_id": "test", "employee_name": "테스트 관리자", "roles": ["admin"]}
+    monkeypatch.setattr(dependencies, "authorize", lambda request: user)
+    path = "/api/v1/admin/asset-types"
+    created = client.post(path, json={"label": f"운영 로그 {uuid4()}", "parser_type": "error_trace"})
+    assert created.status_code == 201, created.text
+    code = created.json()["code"]
+    registered = client.post(
+        "/api/v1/ingestion/uploads", data={"asset_type": code},
+        files={"file": ("ops.log", b"ERROR restart failed", "text/plain")},
+    )
+    assert registered.status_code == 202, registered.text
+    asset_id, job_id = (registered.json()[key] for key in ("asset_id", "job_id"))
+    assert jobs.get_job(job_id)["parser_type"] == "error_trace"
+    assert client.delete(f"{path}/{code}").status_code == 204
+    menu = client.get("/api/v1/ingestion/asset-types").json()["items"]
+    assert code not in {row["code"] for row in menu}
+    rejected = client.post(
+        "/api/v1/ingestion/uploads", data={"asset_type": code},
+        files={"file": ("new.log", b"ERROR new operation", "text/plain")},
+    )
+    assert rejected.status_code == 422
+    assert client.get(f"/api/v1/assets/{asset_id}").json()["asset_type"] == code
+    assert jobs.get_job(job_id)["parser_type"] == "error_trace"
 
 
 def test_admin_asset_and_pgvector_chunk_crud(client, auth_headers):

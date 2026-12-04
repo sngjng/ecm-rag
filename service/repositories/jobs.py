@@ -23,11 +23,12 @@ def get_job(job_id: UUID | str) -> dict[str, Any] | None:
         return conn.execute(
             """SELECT j.*, v.asset_id, v.version_label, v.source_filename, v.source_path,
                       v.repository, v.branch, v.logical_path, v.lifecycle_status, v.is_current,
-                      a.asset_type, a.subtype, a.title, a.vendor, a.product, a.system_name,
+                      a.asset_type, t.parser_type, a.subtype, a.title, a.vendor, a.product, a.system_name,
                       a.service_name, a.component, a.security_level, a.metadata AS asset_metadata
                FROM ingestion_jobs j
                JOIN asset_versions v USING(version_id)
                JOIN assets a USING(asset_id)
+               JOIN asset_types t ON t.code=a.asset_type
                WHERE j.job_id=%s AND a.deleted_at IS NULL""",
             (UUID(str(job_id)),),
         ).fetchone()

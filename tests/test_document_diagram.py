@@ -1,7 +1,34 @@
 """저장된 지식 그래프의 화면 구성도와 LLM 관계 문맥 변환 테스트."""
 from uuid import uuid4
 
-from service.document_diagram import build_document_diagram, graph_context_text
+from service.document_diagram import build_answer_diagram, build_document_diagram, graph_context_text
+
+
+def test_answer_diagram_excludes_unstated_relations_and_nodes():
+    graph = {
+        "entities": [
+            {"entity_id": "gateway", "canonical_name": "Gateway"},
+            {"entity_id": "api", "canonical_name": "Order API"},
+            {"entity_id": "db", "canonical_name": "Order DB"},
+        ],
+        "relations": [
+            {"source_entity_id": "gateway", "target_entity_id": "api", "relation_type": "calls"},
+            {"source_entity_id": "api", "target_entity_id": "gateway", "relation_type": "calls"},
+            {"source_entity_id": "api", "target_entity_id": "db", "relation_type": "writes_to"},
+        ],
+    }
+
+    diagram = build_answer_diagram(
+        graph, "**Gateway**가 **Order API**를 호출합니다. Order API와 Order DB가 등록되어 있습니다."
+    )
+    assert diagram is not None
+    assert diagram["scope"] == "answer"
+    assert [node["id"] for node in diagram["nodes"]] == ["gateway", "api"]
+    assert diagram["edges"] == [{"from": "gateway", "to": "api", "label": "호출"}]
+
+    assert build_answer_diagram(graph, "Gateway가 Order API를 호출하지 않습니다.") is None
+    assert build_answer_diagram(graph, "Order DB는 Order API에 저장합니다.") is None
+    assert build_answer_diagram(graph, "Gateway가 있습니다. Order API를 호출합니다.") is None
 
 
 def test_stored_graph_is_converted_to_diagram_and_context():

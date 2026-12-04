@@ -25,13 +25,22 @@ from psycopg.errors import UniqueViolation
 from service.auth import normalize_client_ip
 from service.config import get_settings
 from service.dependencies import authorize_uploader
-from service.repositories import assets, jobs
+from service.repositories import asset_types, assets, jobs
 from service.schemas import AssetCreate
 
 
 router = APIRouter(
     prefix="/ingestion", tags=["ingestion"], dependencies=[Depends(authorize_uploader)]
 )
+
+
+@router.get("/asset-types")
+def list_upload_asset_types():
+    allowed = get_settings().ingestion.allowed_extensions
+    return {"items": [
+        {**row, "extensions": allowed[row["parser_type"]]}
+        for row in asset_types.list_types() if allowed.get(row["parser_type"])
+    ]}
 
 
 @router.post("/uploads", status_code=status.HTTP_202_ACCEPTED)
@@ -73,11 +82,12 @@ async def upload(
     # 뿐이므로 서버에서 반드시 다시 검증한다.
     suffix = Path(file.filename or "").suffix.lower()
     allowed = settings.ingestion.allowed_extensions
-    if asset_type not in allowed or suffix not in set(allowed[asset_type]):
+    upload_type = asset_types.get_active_type(asset_type)
+    if not upload_type or suffix not in allowed.get(upload_type["parser_type"], ()):
         raise HTTPException(422, "허용하지 않은 자산 유형/확장자 조합")
     if lifecycle_status not in {"draft", "approved", "obsolete"}:
         raise HTTPException(422, "lifecycle_status가 올바르지 않습니다")
-    if asset_type == "source_code" and not repository.strip():
+    if upload_type["parser_type"] == "source_code" and not repository.strip():
         raise HTTPException(422, "소스코드는 repository가 필요합니다")
 
     # logical_path는 검색 결과에 표시할 논리 경로다. 절대경로나 상위 디렉터리 이동을
@@ -255,6 +265,9 @@ async def upload(
         )
         return {"asset_id": resolved_asset_id, "version_id": version["version_id"],
                 "job_id": job["job_id"], "status": job["status"], "size": size}
+    except assets.InactiveAssetTypeError as exc:
+        cleanup_upload()
+        raise HTTPException(409, str(exc)) from exc
     except UniqueViolation as exc:
         # 같은 Asset에 동일 SHA-256 원본이 이미 있으면 중복 버전으로 판단한다.
         cleanup_upload()

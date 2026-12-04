@@ -786,8 +786,9 @@ export RAG_INCIDENT_LOG_CONTEXT_CHARACTERS='16000'
 export RAG_EASYOCR_DEVICE='cpu'
 export RAG_DOCLING_ARTIFACTS='/경로/docling-models'
 
-# service/login.py 구현·시험 후 활성화
+# 프로젝트 루트 login.py 배치·시험 후 활성화
 export RAG_AUTH_ENABLED=true
+export RAG_AUTH_PYTHON_MODULE='login'
 # 기존 Java wrapper provider를 선택할 때만 설정
 export RAG_AUTH_COMMAND='java -jar /경로/company-auth-adapter.jar'
 export RAG_DRM_COMMAND='/경로/decrypt-wrapper'
@@ -1228,7 +1229,7 @@ PostgreSQL 17과 pgvector 네이티브 설치 패키지는 일반 OS 도구 묶�
 - Docling 모델 artifact
 - EasyOCR 모델 파일(설정으로 RapidOCR를 선택할 때는 해당 모델도 별도 반입)
 - JDK/JRE와 검증된 CFR JAR(`RAG_JAVA_COMMAND`, `RAG_CFR_JAR_PATH`)
-- `service/login.py`가 사용하는 사내 인증 SDK/인증서 또는 선택적인 Java adapter
+- 추후 배치할 `login.py`가 사용하는 사내 인증 SDK/인증서 또는 선택적인 Java adapter
 - Java DRM 라이브러리/JAR과 wrapper
 - 사내 CA 인증서
 

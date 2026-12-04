@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>문서 관리</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      font-family: Pretendard, "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
+      --bg: #f5f7fa;
+      --surface: #fff;
+      --subtle: #f3f5f8;
+      --text: #182237;
+      --muted: #506078;
+      --line: #dbe2eb;
+      --input-border: #929eb1;
+      --accent: #384db8;
+      --on-accent: #fff;
+      --error: #a22440;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111522;
+        --surface: #191f30;
+        --subtle: #232a3d;
+        --text: #ecf0f7;
+        --muted: #b2bfd4;
+        --line: #35405a;
+        --input-border: #7b89a3;
+        --accent: #b1beff;
+        --on-accent: #172148;
+        --error: #ff9fb1;
+      }
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; background: var(--bg); color: var(--text); }
+    a { color: var(--accent); }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .topbar { border-bottom: 1px solid var(--line); background: var(--surface); }
+    .shell { width: min(100%, 1320px); margin-inline: auto; padding-inline: clamp(14px, 3vw, 36px); }
+    .grid-header, .pagination {
+      display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    }
+    main { padding-block: 34px 48px; }
+    h1, h2, p { margin: 0; }
+    .page-title { margin-bottom: 22px; }
+    h2 { font-size: 16px; }
+    .filters, .grid { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+    .filters {
+      display: grid; grid-template-columns: minmax(210px, 2fr) repeat(3, minmax(128px, 1fr)) auto;
+      align-items: end; gap: 12px; padding: 16px; margin-bottom: 18px;
+    }
+    label { display: grid; gap: 6px; min-width: 0; font-size: 13px; font-weight: 700; }
+    .required-mark { color: var(--error); }
+    input, select, button { font: inherit; }
+    input, select { width: 100%; min-width: 0; padding: 8px 10px; }
+    input, select, button { min-height: 38px; border: 1px solid var(--input-border); border-radius: 7px; color: var(--text); background: var(--surface); }
+    button { padding: 7px 13px; cursor: pointer; white-space: nowrap; }
+    button:disabled { cursor: default; opacity: .55; }
+    .primary { border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 700; }
+    .grid-header, .pagination { padding: 13px 16px; justify-content: space-between; }
+    .grid-header p, .pagination span { font-size: 13px; color: var(--muted); }
+    .table-scroll { overflow: auto; }
+    table { width: 100%; min-width: 860px; border-collapse: collapse; font-size: 14px; }
+    th, td { padding: 11px 13px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+    th { white-space: nowrap; background: var(--subtle); }
+    td:first-child { width: 31%; overflow-wrap: anywhere; }
+    tbody tr:hover { background: var(--subtle); }
+    .filename { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; }
+    .row-links { display: flex; flex-wrap: wrap; gap: 5px 12px; }
+    .row-links a { white-space: nowrap; }
+    .row-delete { min-height: 28px; padding: 3px 8px; color: var(--error); }
+    .empty { padding: 32px 12px; text-align: center; color: var(--muted); }
+    .error { margin-bottom: 12px; color: var(--error); }
+    .pagination { justify-content: center; }
+    @media (max-width: 1050px) {
+      .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .filters label:nth-child(-n + 2) { grid-column: 1 / -1; }
+      .filters button { justify-self: start; }
+    }
+  </style>
+  <link rel="stylesheet" href="assets/workspace-navigation.css" />
+  <link rel="stylesheet" href="assets/page-title.css" />
+</head>
+<body data-workspace-fetch-user>
+  <header class="topbar">
+    <div class="topbar__inner">
+      <div class="brand">
+        <a href="./" aria-label="첫 화면으로 이동"><img src="assets/hyundai-hds-logo.png" alt="현대HDS" /></a>
+      </div>
+      <div class="account-actions" data-workspace-account hidden>
+        <div class="account-chip">
+          <span class="account-avatar" data-account-avatar aria-hidden="true"></span>
+          <span class="account-name" data-account-name></span>
+          <span class="account-role" data-account-role role="img">
+            <img src="assets/role-uploader-ant.svg?v=20261023-2" data-role-icon="uploader" alt="" hidden />
+            <img src="assets/role-admin-shield.svg" data-role-icon="admin" alt="" hidden />
+            <img src="assets/role-viewer-popcorn.svg?v=20261023-2" data-role-icon="viewer" alt="" hidden />
+          </span>
+        </div>
+        <button type="button" class="account-logout" data-workspace-logout>로그아웃</button>
+      </div>
+    </div>
+  </header>
+  <main class="shell">
+    <h1 class="page-title">문서 관리</h1>
+    <form id="document-filters" class="filters">
+      <label><span>검색조건 <span class="required-mark" aria-hidden="true">*</span></span><input name="search_term" type="search" maxlength="200" placeholder="팀명, 상위부서명, 사번 또는 이름" required /></label>
+      <label>자산유형 <select name="asset_type"><option value="">전체 유형</option></select></label>
+      <label>등록 시작일 <input name="registered_from" type="date" /></label>
+      <label>등록 종료일 <input name="registered_to" type="date" /></label>
+      <button id="submit-search" class="primary" type="submit">조회</button>
+    </form>
+    <p id="search-error" class="error" role="alert" hidden></p>
+    <section class="grid" aria-labelledby="grid-title">
+      <div class="grid-header"><h2 id="grid-title">등록 문서</h2><p id="grid-status" role="status"></p></div>
+      <div id="document-grid" class="table-scroll" tabindex="0" aria-label="등록 문서 목록">
+        <table>
+          <thead><tr><th scope="col">문서명</th><th scope="col">자산유형</th><th scope="col">업로더</th><th scope="col">업로드 조직</th><th scope="col">등록일자</th><th scope="col">버전</th><th scope="col">원문</th><th scope="col">관리</th></tr></thead>
+          <tbody id="document-rows"></tbody>
+        </table>
+      </div>
+      <p id="empty-state" class="empty">검색조건을 입력한 뒤 조회해 주세요.</p>
+      <nav id="pagination" class="pagination" aria-label="문서 목록 페이지" hidden>
+        <button id="previous-page" type="button">이전</button><span id="page-number"></span><button id="next-page" type="button">다음</button>
+      </nav>
+    </section>
+  </main>
+  <script src="assets/workspace-navigation.js"></script>
+  <script>
+    const form = document.querySelector("#document-filters");
+    const submit = document.querySelector("#submit-search");
+    const grid = document.querySelector("#document-grid");
+    const rows = document.querySelector("#document-rows");
+    const gridStatus = document.querySelector("#grid-status");
+    const error = document.querySelector("#search-error");
+    const empty = document.querySelector("#empty-state");
+    const pagination = document.querySelector("#pagination");
+    const previous = document.querySelector("#previous-page");
+    const next = document.querySelector("#next-page");
+    const pageNumber = document.querySelector("#page-number");
+    const typeLabels = { document: "일반 문서", incident: "장애 사례", error_trace: "오류 로그", source_code: "소스 코드" };
+    let current = { filters: {}, cursors: [], nextCursor: null };
+
+    function showError(message) {
+      error.textContent = message;
+      error.hidden = !message;
+    }
+
+    function documentRow(result) {
+      const row = document.createElement("tr");
+      const title = row.insertCell();
+      const name = document.createElement("strong");
+      name.textContent = result.title || result.source_filename || "제목 없는 문서";
+      title.append(name);
+      if (result.source_filename && result.source_filename !== name.textContent) {
+        const filename = document.createElement("span");
+        filename.className = "filename";
+        filename.textContent = result.source_filename;
+        title.append(filename);
+      }
+      const organization = [result.uploader_department, result.uploader_upper_department].filter(Boolean).join(" / ");
+      for (const value of [result.asset_type_label || typeLabels[result.asset_type] || result.asset_type,
+        result.uploader_name, organization, result.registered_date, result.version_label]) {
+        row.insertCell().textContent = value || "—";
+      }
+      const links = document.createElement("div");
+      links.className = "row-links";
+      row.insertCell().append(links);
+      const asset = encodeURIComponent(result.asset_id);
+      const version = encodeURIComponent(result.version_id);
+      const download = document.createElement("a");
+      download.href = `/api/v1/assets/${asset}/versions/${version}/download`;
+      download.textContent = "다운로드";
+      download.setAttribute("aria-label", `${name.textContent} 원문 다운로드`);
+      links.append(download);
+      if ((result.parser_type || result.asset_type) === "document") {
+        const viewer = document.createElement("a");
+        viewer.href = `md_view.html?asset_id=${asset}&version_id=${version}`;
+        viewer.textContent = "MD 보기";
+        viewer.target = "_blank";
+        viewer.rel = "noopener";
+        viewer.setAttribute("aria-label", `${name.textContent} Markdown 보기`);
+        links.append(viewer);
+      }
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "row-delete";
+      remove.textContent = "삭제";
+      remove.setAttribute("aria-label", `${name.textContent} 삭제`);
+      remove.addEventListener("click", () => deleteDocument(asset, name.textContent, row));
+      row.insertCell().append(remove);
+      return row;
+    }
+
+    async function deleteDocument(asset, title, row) {
+      if (submit.disabled || !confirm(`‘${title}’ 문서를 삭제할까요? 모든 버전이 문서 목록과 RAG 검색에서 제외됩니다.`)) return;
+
+      showError("");
+      const previousStatus = gridStatus.textContent;
+      gridStatus.textContent = "삭제 중…";
+      grid.setAttribute("aria-busy", "true");
+      submit.disabled = previous.disabled = next.disabled = true;
+      const deleteButtons = rows.querySelectorAll(".row-delete");
+      deleteButtons.forEach((button) => { button.disabled = true; });
+      let deleted = false;
+      try {
+        const response = await fetch(`/api/v1/assets/${asset}`, { method: "DELETE", credentials: "same-origin" });
+        if (response.status === 401) {
+          window.location.replace("/login");
+          return;
+        }
+        if (!response.ok) {
+          const error = await response.json().catch(() => null);
+          if (response.status !== 404 || error?.detail !== "asset을 찾을 수 없습니다") {
+            throw new Error(typeof error?.detail === "string" ? error.detail : "문서를 삭제하지 못했습니다.");
+          }
+        }
+        deleted = true;
+        row.remove();
+        gridStatus.textContent = "문서가 삭제되었습니다.";
+      } catch (err) {
+        gridStatus.textContent = previousStatus;
+        showError(err.message);
+      } finally {
+        grid.removeAttribute("aria-busy");
+        submit.disabled = false;
+        previous.disabled = current.cursors.length <= 1;
+        next.disabled = !current.nextCursor;
+        deleteButtons.forEach((button) => { button.disabled = false; });
+      }
+      if (deleted) {
+        const cursors = !rows.children.length && current.cursors.length > 1
+          ? current.cursors.slice(0, -1) : current.cursors;
+        await loadPage(current.filters, cursors, "문서가 삭제되었습니다.");
+        submit.focus({ preventScroll: true });
+      }
+    }
+
+    async function loadPage(filters, cursors, notice = "") {
+      if (submit.disabled) return;
+      showError("");
+      const previousStatus = gridStatus.textContent;
+      gridStatus.textContent = "조회 중…";
+      grid.setAttribute("aria-busy", "true");
+      submit.disabled = previous.disabled = next.disabled = true;
+      try {
+        const response = await fetch("/api/v1/search/uploads", {
+          method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...filters, cursor: cursors.at(-1), limit: 20 }),
+        });
+        if (response.status === 401) {
+          window.location.replace("/login");
+          return;
+        }
+        const payload = await response.json();
+        if (!response.ok) throw new Error(typeof payload.detail === "string" ? payload.detail : "문서 목록을 조회하지 못했습니다.");
+        rows.replaceChildren(...payload.results.map(documentRow));
+        empty.hidden = payload.results.length > 0;
+        empty.textContent = "검색조건에 맞는 등록 문서가 없습니다.";
+        current = { filters, cursors, nextCursor: payload.next_cursor };
+        gridStatus.textContent = [notice, `현재 페이지 ${payload.results.length}건`].filter(Boolean).join(" ");
+        pageNumber.textContent = `${cursors.length}페이지`;
+        pagination.hidden = cursors.length === 1 && !payload.next_cursor;
+      } catch (err) {
+        gridStatus.textContent = previousStatus;
+        showError(err.message);
+      } finally {
+        grid.removeAttribute("aria-busy");
+        submit.disabled = false;
+        previous.disabled = current.cursors.length <= 1;
+        next.disabled = !current.nextCursor;
+      }
+    }
+
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const term = form.elements.search_term;
+      const from = form.elements.registered_from;
+      const to = form.elements.registered_to;
+      if (!term.value.trim()) {
+        showError("검색조건을 입력해 주세요.");
+        term.focus();
+      } else if (from.value && to.value && from.valueAsNumber > to.valueAsNumber) {
+        showError("등록 시작일은 종료일보다 늦을 수 없습니다.");
+        to.focus();
+      } else {
+        loadPage({ search_term: term.value.trim(), asset_type: form.elements.asset_type.value || null, registered_from: from.value || null,
+          registered_to: to.value || null }, [null]);
+      }
+    });
+    previous.addEventListener("click", () => loadPage(current.filters, current.cursors.slice(0, -1)));
+    next.addEventListener("click", () => loadPage(current.filters, [...current.cursors, current.nextCursor]));
+
+    async function loadAssetTypes() {
+      const response = await fetch("/api/v1/search/uploads/asset-types", { credentials: "same-origin" });
+      if (response.status === 401) {
+        window.location.replace("/login");
+        return;
+      }
+      if (!response.ok) throw new Error("자산유형 목록을 불러오지 못했습니다.");
+      const { items } = await response.json();
+      for (const item of items) {
+        form.elements.asset_type.add(new Option(item.archived ? `${item.label} (삭제)` : item.label, item.code));
+      }
+    }
+    loadAssetTypes().catch((err) => showError(err.message));
+  </script>
+</body>
+</html>

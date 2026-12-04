@@ -163,6 +163,7 @@ def test_generate_answer_continues_when_finish_reason_is_length(monkeypatch):
                     200,
                     request=request,
                     json={
+                        "usage": {"prompt_tokens": 100, "completion_tokens": 30},
                         "choices": [
                             {
                                 "message": {"content": "## 1. 분석\n앞부분"},
@@ -175,6 +176,7 @@ def test_generate_answer_continues_when_finish_reason_is_length(monkeypatch):
                 200,
                 request=request,
                 json={
+                    "usage": {"prompt_tokens": 75, "completion_tokens": 15},
                     "choices": [
                         {
                             "message": {"content": "## 2. 조치\n뒷부분"},
@@ -192,11 +194,13 @@ def test_generate_answer_continues_when_finish_reason_is_length(monkeypatch):
     )
     monkeypatch.setattr(llm_module, "get_http_client", lambda *args: client)
 
-    answer = generate_answer("질문", [], [])
+    usage = llm_module.LlmUsage()
+    answer = generate_answer("질문", [], [], usage=usage)
 
     assert "## 1. 분석\n앞부분" in answer
     assert "## 2. 조치\n뒷부분" in answer
     assert client.calls == 2
+    assert (usage.prompt_tokens, usage.completion_tokens, usage.reported_responses) == (175, 45, 2)
 
 
 def test_continuation_keeps_only_answer_tail_and_preserves_rag_context(monkeypatch):

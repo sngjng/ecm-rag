@@ -6,12 +6,13 @@ PATCH DTO는 unset과 명시적 null을 구분해 필수 업무 필드가 null�
 from __future__ import annotations
 
 from datetime import date
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, Field, SecretStr, model_validator
+from pydantic import AwareDatetime, BaseModel, Field, SecretStr, StringConstraints, field_validator, model_validator
 
-AssetType = Literal["document", "incident", "error_trace", "source_code"]
+AssetType = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
+AssetParserType = Literal["document", "incident", "error_trace", "source_code"]
 LifecycleStatus = Literal["draft", "approved", "obsolete"]
 RelationType = Literal[
     "supersedes", "references", "related_to", "derived_from", "resolved_by", "applies_to"
@@ -80,6 +81,14 @@ class AssetUpdate(BaseModel):
                 raise ValueError(f"{name}은 null로 변경할 수 없습니다")
 
 
+class AssetTypeRename(BaseModel):
+    label: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
+
+class AssetTypeCreate(AssetTypeRename):
+    parser_type: AssetParserType
+
+
 class RelationCreate(BaseModel):
     target_asset_id: UUID
     relation_type: RelationType
@@ -103,6 +112,7 @@ class UploadSearchCursor(BaseModel):
 
 class UploadSearchRequest(BaseModel):
     search_term: str = Field(min_length=1, max_length=200)
+    asset_type: AssetType | None = None
     registered_from: date | None = None
     registered_to: date | None = None
     limit: int = Field(default=30, ge=1, le=200)
@@ -139,6 +149,7 @@ class ChatRequest(SearchRequest):
     include_related_documents: bool = False
     # 문서 조회 화면에서만 true로 요청한다. 관계형 내용이 아니면 diagram은 null이다.
     include_diagram: bool = False
+    conversational_search: bool = False
 
 
 class ExternalAnswerRequest(ChatRequest):
@@ -154,6 +165,7 @@ class IncidentGuideRequest(BaseModel):
 
     log_text: str = Field(default="", max_length=1000000)
     question: str = Field(default="", max_length=2000)
+    template_key: str | None = Field(default=None, min_length=1, max_length=100)
     history: list[ChatHistoryMessage] = Field(default_factory=list, max_length=10)
     limit: int = Field(default=8, ge=1, le=20)
 
@@ -183,6 +195,17 @@ class IncidentTemplateUpdate(BaseModel):
         if not self.content:
             raise ValueError("템플릿 내용을 입력해 주세요")
         return self
+
+
+class NamedIncidentTemplate(IncidentTemplateUpdate):
+    name: str = Field(min_length=1, max_length=100)
+
+    @field_validator("name")
+    @classmethod
+    def reject_blank_name(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("템플릿 이름을 입력해 주세요")
+        return value.strip()
 
 
 class AdminChunkCreate(BaseModel):

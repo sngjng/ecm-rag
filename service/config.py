@@ -101,6 +101,8 @@ class LlmSettings(EndpointSettings):
     model: str = "gemma-4"
     temperature: float = Field(default=0.1, ge=0.0, le=2.0)
     max_tokens: int = Field(default=1200, ge=64, le=8192)
+    input_cost_per_million_krw: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    output_cost_per_million_krw: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     context_top_k: int = Field(default=8, ge=1, le=30)
     max_context_characters: int = Field(default=24000, ge=1000, le=200000)
     # 모델 tokenizer를 애플리케이션에 중복 탑재하지 않고도 prompt 초과를 방지하기
@@ -169,13 +171,34 @@ class DoclingSettings(SettingsModel):
 
 class DrmSettings(SettingsModel):
     enabled: bool = False
+    provider: Literal["command", "fasoo_jpype"] = "command"
     command: str = ""
     timeout_seconds: int = Field(default=120, ge=1)
+    fasoo_classpath: str = ""
+    fasoo_fsdinit_dir: str = ""
+    fasoo_fsn_code: str = ""
+    jvm_path: str = ""
+    native_library_path: str = ""
+
+    @field_validator("enabled", mode="before")
+    @classmethod
+    def disable_drm_when_blank(cls, value: Any) -> Any:
+        # .env에서 비워 둔 경우 DRM을 명시적으로 켤 때까지 비활성화한다.
+        if isinstance(value, str) and not value.strip():
+            return False
+        return value
 
     @model_validator(mode="after")
-    def require_command_when_enabled(self) -> DrmSettings:
-        if self.enabled and not self.command:
-            raise ValueError("solutions.drm.enabled=true이면 command가 필요합니다")
+    def require_provider_settings_when_enabled(self) -> DrmSettings:
+        if not self.enabled:
+            return self
+        if self.provider == "command":
+            required = ("command",)
+        else:
+            required = ("fasoo_classpath", "fasoo_fsdinit_dir", "fasoo_fsn_code")
+        missing = [name for name in required if not getattr(self, name).strip()]
+        if missing:
+            raise ValueError(f"solutions.drm.{self.provider} 필수 설정: {', '.join(missing)}")
         return self
 
 
@@ -278,9 +301,12 @@ class AuthenticationSettings(SettingsModel):
     # 동작한다. Java 인증을 적용할 때 RAG_AUTH_ENABLED=true로 전환한다.
     enabled: bool = False
     provider: Literal["python_module", "java_command", "development_stub"] = "python_module"
+    # 추후 프로젝트에 배치할 login.py의 import 모듈명. 기본값 login은 프로젝트
+    # 루트의 login.py를 의미하며 service.login처럼 패키지 경로도 지정할 수 있다.
+    python_module_name: str = "login"
     java_command: str = ""
-    # python_module provider가 JPype로 사내 EAI Java VO를 호출할 때 사용하는 설정이다.
-    # 서버별 경로는 YAML에 직접 기록하지 않고 환경변수 치환값으로 주입한다.
+    # 외부 login.py가 JPype로 사내 EAI Java VO를 호출할 때 사용할 수 있는 설정이다.
+    # 애플리케이션 어댑터는 이 값에 의존하지 않으며 login.py가 필요에 따라 참조한다.
     jvm_path: str = ""
     java_base_dir: str = ""
     java_classpath: str = ""

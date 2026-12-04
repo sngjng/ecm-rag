@@ -16,18 +16,33 @@ from psycopg.types.json import Jsonb
 from service.db import connect
 
 
+# 이미 인덱싱된 버전은 재처리 실패와 상관없이 등록된 버전이다.
+_VISIBLE_VERSION = "(v.indexed_at IS NOT NULL OR j.status IS NULL OR j.status <> 'failed')"
+_VISIBLE_ASSET = f"""(
+    EXISTS (
+        SELECT 1 FROM asset_versions v
+        LEFT JOIN ingestion_jobs j USING(version_id)
+        WHERE v.asset_id=a.asset_id AND {_VISIBLE_VERSION}
+    )
+    OR NOT EXISTS (SELECT 1 FROM asset_versions v WHERE v.asset_id=a.asset_id)
+)"""
+
+
 def get_stats() -> dict[str, int]:
     """관리 화면 상단에 표시할 핵심 테이블 건수를 한 번에 조회한다."""
     with connect() as conn:
         row = conn.execute(
-            """SELECT
-                 (SELECT count(*) FROM assets WHERE deleted_at IS NULL) AS assets,
-                 (SELECT count(*) FROM assets WHERE deleted_at IS NOT NULL) AS deleted_assets,
-                 (SELECT count(*) FROM asset_versions) AS versions,
+            f"""SELECT
+                 count(*) FILTER (WHERE a.deleted_at IS NULL) AS assets,
+                 count(*) FILTER (WHERE a.deleted_at IS NOT NULL) AS deleted_assets,
+                 (SELECT count(*) FROM asset_versions v
+                  LEFT JOIN ingestion_jobs j USING(version_id)
+                  WHERE {_VISIBLE_VERSION}) AS versions,
                  (SELECT count(*) FROM chunks) AS chunks,
                  (SELECT count(*) FROM ingestion_jobs WHERE status='queued') AS queued_jobs,
                  (SELECT count(*) FROM ingestion_jobs WHERE status='processing') AS processing_jobs,
-                 (SELECT count(*) FROM ingestion_jobs WHERE status='failed') AS failed_jobs"""
+                 (SELECT count(*) FROM ingestion_jobs WHERE status='failed') AS failed_jobs
+                 FROM assets a WHERE {_VISIBLE_ASSET}"""
         ).fetchone()
     return {key: int(value) for key, value in row.items()}
 
@@ -36,10 +51,11 @@ def list_assets(
     *, query: str | None, asset_type: str | None, include_deleted: bool,
     limit: int, offset: int,
 ) -> dict[str, Any]:
-    """삭제 자료 포함 여부와 검색어를 적용해 Asset과 하위 건수를 조회한다."""
+    """업로드에 실패한 버전만 있는 자산을 제외하고 목록과 하위 건수를 조회한다."""
     pattern = f"%{query.strip()}%" if query and query.strip() else None
     deleted_filter = "TRUE" if include_deleted else "a.deleted_at IS NULL"
     where = f"""{deleted_filter}
+        AND {_VISIBLE_ASSET}
         AND (%s::text IS NULL OR a.asset_type=%s)
         AND (%s::text IS NULL OR a.title ILIKE %s OR a.system_name ILIKE %s)"""
     params = (asset_type, asset_type, pattern, pattern, pattern)
@@ -49,15 +65,22 @@ def list_assets(
         ).fetchone()["count"]
         items = conn.execute(
             f"""SELECT a.*,
-                       count(DISTINCT v.version_id) AS version_count,
-                       count(DISTINCT c.chunk_id) AS chunk_count
-                  FROM assets a
-                  LEFT JOIN asset_versions v USING(asset_id)
-                  LEFT JOIN chunks c USING(asset_id)
-                 WHERE {where}
-                 GROUP BY a.asset_id
-                 ORDER BY a.created_at DESC
-                 LIMIT %s OFFSET %s""",
+                       (SELECT count(*) FROM asset_versions v
+                        LEFT JOIN ingestion_jobs j USING(version_id)
+                        WHERE v.asset_id=a.asset_id AND {_VISIBLE_VERSION}) AS version_count,
+                       (SELECT count(*) FROM chunks c WHERE c.asset_id=a.asset_id) AS chunk_count,
+                       (SELECT u.employee_name FROM upload_audit u
+                        JOIN asset_versions v ON v.version_id=u.version_id AND v.asset_id=u.asset_id
+                        LEFT JOIN ingestion_jobs j ON j.version_id=v.version_id
+                        WHERE u.asset_id=a.asset_id AND {_VISIBLE_VERSION}
+                        ORDER BY u.created_at DESC, u.audit_id DESC
+                        LIMIT 1) AS uploader_name
+                  FROM (
+                      SELECT a.* FROM assets a WHERE {where}
+                       ORDER BY a.created_at DESC, a.asset_id DESC
+                       LIMIT %s OFFSET %s
+                  ) a
+                 ORDER BY a.created_at DESC, a.asset_id DESC""",
             (*params, limit, offset),
         ).fetchall()
     return {"items": items, "total": int(total)}
@@ -77,13 +100,15 @@ def list_versions(asset_id: UUID | str | None = None, limit: int = 200) -> list[
     """청크 등록 대상 선택에 필요한 Version과 Asset 제목을 반환한다."""
     with connect() as conn:
         return conn.execute(
-            """SELECT v.version_id, v.asset_id, a.title, a.asset_type, v.version_label,
+            f"""SELECT v.version_id, v.asset_id, a.title, a.asset_type, v.version_label,
                       v.source_filename, v.lifecycle_status, v.is_current, v.indexed_at,
                       v.created_at, count(c.chunk_id) AS chunk_count
                  FROM asset_versions v
                  JOIN assets a USING(asset_id)
                  LEFT JOIN chunks c USING(version_id)
+                 LEFT JOIN ingestion_jobs j USING(version_id)
                 WHERE a.deleted_at IS NULL
+                  AND {_VISIBLE_VERSION}
                   AND (%s::uuid IS NULL OR v.asset_id=%s)
                 GROUP BY v.version_id, a.title, a.asset_type
                 ORDER BY v.created_at DESC LIMIT %s""",
@@ -234,6 +259,8 @@ def list_jobs(status: str | None, limit: int, offset: int) -> dict[str, Any]:
                       j.status, j.attempts, j.max_attempts, j.chunk_count,
                       j.report->>'processing_stage' AS processing_stage,
                       j.report->>'progress_detail' AS progress_detail,
+                      j.report->'processed_items' AS processed_items,
+                      j.report->'total_items' AS total_items,
                       j.error_detail, j.created_at, j.updated_at
                  FROM ingestion_jobs j
                  JOIN asset_versions v USING(version_id)
@@ -243,3 +270,12 @@ def list_jobs(status: str | None, limit: int, offset: int) -> dict[str, Any]:
             (*params, limit, offset),
         ).fetchall()
     return {"items": items, "total": int(total)}
+
+
+def list_job_statuses(job_ids: list[UUID]) -> list[dict[str, Any]]:
+    """필터나 페이지에서 벗어난 작업도 상태를 계속 확인할 수 있게 한다."""
+    with connect() as conn:
+        return conn.execute(
+            "SELECT job_id, status, updated_at FROM ingestion_jobs WHERE job_id=ANY(%s)",
+            (job_ids,),
+        ).fetchall()

@@ -109,7 +109,7 @@ ingestion:
     enabled: true
     max_candidates: 5
   allowed_extensions:
-    document: [.pdf, .pptx, .docx, .txt, .md]
+    document: [.pdf, .pptx, .xlsx, .docx, .txt, .md]
     incident: [.txt, .md]
     error_trace: [.log, .txt]
     source_code: [.py, .java, .jar, .sql, .js, .sh, .yml, .yaml]
@@ -154,6 +154,7 @@ security:
   authentication:
     enabled: false
     provider: development_stub
+    python_module_name: login
     java_command: ""
     jvm_path: ""
     java_base_dir: ""

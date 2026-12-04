@@ -6,7 +6,7 @@
 """
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
@@ -16,14 +16,46 @@ from service.config import get_settings
 from service.dependencies import authorize_admin
 from service.embedding import embed
 from service.repositories import access_roles, admin as admin_repository
-from service.repositories import assets, jobs
+from service.repositories import asset_types, assets, jobs
 from service.schemas import (
-    AccessRoleUpsert, AdminChunkCreate, AdminChunkUpdate, AssetCreate, AssetType, AssetUpdate,
+    AccessRoleUpsert, AdminChunkCreate, AdminChunkUpdate, AssetCreate, AssetType,
+    AssetTypeCreate, AssetTypeRename, AssetUpdate,
 )
 
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(authorize_admin)])
 JobStatus = Literal["queued", "processing", "completed", "failed", "cancelled"]
+
+
+@router.get("/asset-types")
+def list_admin_asset_types():
+    return {"items": asset_types.list_types(include_archived=True)}
+
+
+@router.post("/asset-types", status_code=status.HTTP_201_CREATED)
+def create_admin_asset_type(payload: AssetTypeCreate):
+    try:
+        return asset_types.create_type(payload.label, payload.parser_type)
+    except UniqueViolation as exc:
+        raise HTTPException(409, "같은 이름의 자산 유형이 이미 있습니다.") from exc
+
+
+@router.patch("/asset-types/{code}")
+def rename_admin_asset_type(code: AssetType, payload: AssetTypeRename):
+    try:
+        result = asset_types.rename_type(code, payload.label)
+    except UniqueViolation as exc:
+        raise HTTPException(409, "같은 이름의 자산 유형이 이미 있습니다.") from exc
+    if not result:
+        raise HTTPException(404, "사용 중인 자산 유형을 찾을 수 없습니다.")
+    return result
+
+
+@router.delete("/asset-types/{code}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_admin_asset_type(code: AssetType):
+    if not asset_types.archive_type(code):
+        raise HTTPException(404, "사용 중인 자산 유형을 찾을 수 없습니다.")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 def _create_embedding(text: str) -> tuple[list[float], str]:
@@ -71,7 +103,10 @@ def list_admin_assets(
 @router.post("/assets", status_code=status.HTTP_201_CREATED)
 def create_admin_asset(payload: AssetCreate):
     """원본 파일 없이 RDB 자산 메타데이터를 생성한다."""
-    return assets.create_asset(payload)
+    try:
+        return assets.create_asset(payload)
+    except assets.InactiveAssetTypeError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @router.patch("/assets/{asset_id}")
@@ -183,6 +218,11 @@ def list_admin_jobs(
 ):
     """문서 처리 작업과 최근 오류·진행 단계를 조회한다."""
     return admin_repository.list_jobs(job_status, limit, offset)
+
+
+@router.get("/jobs/statuses")
+def list_admin_job_statuses(job_id: Annotated[list[UUID], Query(min_length=1, max_length=50)]):
+    return {"items": admin_repository.list_job_statuses(job_id)}
 
 
 @router.post("/jobs/{job_id}/retry", status_code=status.HTTP_202_ACCEPTED)

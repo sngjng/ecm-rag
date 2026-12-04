@@ -92,7 +92,6 @@
       }
       h1 {
         margin: 0 0 9px;
-        font-size: 27px;
         letter-spacing: -0.04em;
       }
       .field {
@@ -216,6 +215,7 @@
         }
       }
     </style>
+    <link rel="stylesheet" href="assets/page-title.css" />
   </head>
   <body>
     <main class="shell">
@@ -238,17 +238,18 @@
             <path d="M8 10V7a4 4 0 0 1 8 0v3" />
           </svg>
         </span>
-        <h1 id="login-title">Log in (하이포탈 계정)</h1>
+        <h1 id="login-title" class="page-title">Log in</h1>
         <form id="login-form">
           <div class="field">
-            <label for="employee-id">사번</label>
+            <label for="employee-id">하이포탈 계정</label>
             <input
               id="employee-id"
               autocomplete="username"
+              autocapitalize="off"
               maxlength="50"
               required
               autofocus
-              placeholder="사번을 입력하세요"
+              placeholder="하이포탈 계정을 입력하세요"
             />
           </div>
           <div class="field">
@@ -307,7 +308,7 @@
             credentials: "same-origin",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              employee_id: document.querySelector("#employee-id").value.trim(),
+              employee_id: document.querySelector("#employee-id").value.trim().toUpperCase(),
               password: document.querySelector("#password").value,
             }),
           });

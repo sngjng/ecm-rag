@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from service.config import get_settings
-from service.dependencies import authorize, authorize_admin, authorize_uploader
+from service.dependencies import authorize, authorize_admin, authorize_document_management, authorize_uploader
 from service.routes import (
     admin,
     assets,
@@ -99,6 +99,11 @@ def simplified_upload_page(request: Request):
 def search_page(request: Request):
     """인증 사용자가 문서자산을 자연어로 조회하는 화면을 반환한다."""
     return _guarded_page(request, "search.html", authorize)
+
+
+@app.get("/document_management.html", include_in_schema=False)
+def document_management_page(request: Request):
+    return _guarded_page(request, "document_management.html", authorize_document_management)
 
 
 @app.get("/incident_guide.html", include_in_schema=False)

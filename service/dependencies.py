@@ -77,3 +77,11 @@ def authorize_uploader(request: Request) -> dict:
     if not roles.intersection({"uploader", "admin"}):
         raise HTTPException(403, "업로더 권한이 필요합니다")
     return user
+
+
+def authorize_document_management(request: Request) -> dict:
+    """업로드 이력을 조회하려면 업로더 이상으로 로그인해야 한다."""
+    user = authorize_uploader(request)
+    if user.get("temporary_access"):
+        raise HTTPException(403, "문서 관리는 로그인 후 이용할 수 있습니다.")
+    return user

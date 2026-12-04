@@ -31,6 +31,7 @@ from service.parsers import (
     parse_pdf,
     parse_pptx,
     parse_text,
+    parse_xlsx,
 )
 from service.repositories import jobs
 
@@ -92,12 +93,14 @@ def _parse(
     PDF만 Docling/OCR의 무거운 의존성을 지연 import하고, TXT·로그·소스는 가벼운
     표준 라이브러리 경로로 처리한다.
     """
-    asset_type = job["asset_type"]
+    asset_type = job.get("parser_type") or job["asset_type"]
     suffix = source.suffix.lower()
     if asset_type == "document" and suffix == ".docx":
         return parse_docx(source)
     if asset_type == "document" and suffix == ".pptx":
         return parse_pptx(source, output)
+    if asset_type == "document" and suffix == ".xlsx":
+        return parse_xlsx(source, output)
     if asset_type == "document" and suffix == ".pdf":
         docling = get_settings().solutions.docling
         if docling.require_local_artifacts and not docling.artifacts_path:
@@ -237,7 +240,7 @@ def process(job_id: str, worker_id: str) -> None:
                 progress=embedding_progress,
             )
             report.update({
-                "parser": settings.solutions.document_parser,
+                "parser": report.get("parser", settings.solutions.document_parser),
                 "embedding_model": settings.models.embedding.model,
                 "profile": settings.runtime.environment,
             })

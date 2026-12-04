@@ -105,9 +105,9 @@ psql -d ragdb -f artifacts/sql/001_pgvector.rendered.sql
 
 일반 설정은 YAML에서, DB 비밀번호와 외부 모델 주소 등 서버별 값은 환경 변수에서 관리합니다.
 
-사내 EAI 로그인은 `service/login.py`에 JPype 방식으로 구현되어 있습니다. 다만 사내망과
-Java 라이브러리가 없는 환경에서는 검증할 수 없으므로 기본값은 계속
-`RAG_AUTH_ENABLED=false`입니다. 이 경우
+사내 EAI 구현 `login.py`는 추후 프로젝트에 별도로 배치합니다. 애플리케이션은
+`service/login_adapter.py`를 통해 인증이 활성화된 경우에만 `login_call()`을 지연
+호출합니다. 기본값은 계속 `RAG_AUTH_ENABLED=false`이며, 이 경우
 첫 화면 `/`에서 `spl_upload.html`을 바로 표시하고 세션 없이 업로드·검색을 사용할 수
 있습니다. 업로드 감사 이력에는 `temporary / 임시 사용자 / IDC본부`가 기록됩니다.
 사내 테스트 환경에서 Java 경로를 설정하고 `.env`의 `RAG_AUTH_ENABLED=true`로 변경하면
@@ -118,6 +118,7 @@ Java 라이브러리가 없는 환경에서는 검증할 수 없으므로 기본
 export RAG_PROFILE=rockylinux9
 export RAG_DB_DSN='postgresql://raguser:비밀번호@127.0.0.1:5432/ragdb'
 export RAG_AUTH_ENABLED=false
+export RAG_AUTH_PYTHON_MODULE='login'
 export RAG_AUTH_JVM_PATH='/Product/jdk/open/jdk-21.0.11+10/lib/server/libjvm.so'
 export RAG_AUTH_JAVA_DIR='/Appl/chatllm/java'
 export RAG_AUTH_COMMAND='/srv/ecm-rag/bin/company-auth-wrapper'
@@ -223,7 +224,8 @@ DB에는 `sql/002_session_auth_audit.sql`부터
 `sql/008_incident_timestamp_template.sql`까지 추가 적용해야 합니다.
 
 인증을 활성화한 local/test/unit-test profile의 화면 확인 계정은 `test / test`입니다.
-운영 `rockylinux9` profile은 `python_module` provider가 `service/login.py`를 호출합니다.
+운영 `rockylinux9` profile은 `python_module` provider가 프로젝트 루트 `login.py`의
+`login_call()`을 호출합니다.
 
 `admin.html`의 화면 제목은 **데이터 관리**이며, `assets` 메타데이터의
 생성·조회·수정·논리 삭제·복구, Version 조회,
@@ -435,16 +437,20 @@ set -a; source .env; set +a
 
 ## `login.py` 사내 EAI 로그인
 
-FastAPI의 `POST /api/v1/auth/login`은 `service/login.py`에서 JPype로 사내 EAI Java VO를
-호출합니다. 정상 응답의 `emp_no`, `user_id`, `user_name`, `dept_name`, `up_dept_name`을
-PostgreSQL 세션에 snapshot으로 저장하고 업로드 감사 이력에는 사번·성명·부서를 사용합니다.
+FastAPI의 `POST /api/v1/auth/login`은 인증 활성 상태에서 외부 `login.py`의
+`login_call(사번, 비밀번호, 클라이언트 IP)`을 호출합니다. 정상 응답의 `user_id`,
+`user_name`, `dept_name`, `up_dept_name`을 PostgreSQL 세션에 snapshot으로 저장하고
+업로드 감사 이력에는 사번·성명·부서를 사용합니다.
 설정·migration·활성화 절차는
 [`LOGIN_INTEGRATION.md`](LOGIN_INTEGRATION.md)를 참고하세요. 기존 Java wrapper가 필요한
 환경은 선택적으로 [`JAVA_AUTH_INTEGRATION.md`](JAVA_AUTH_INTEGRATION.md)를 사용할 수 있습니다.
 
 ## DRM 계약
 
-`solutions.drm.enabled=true`일 때 설정된 실행 파일에 `<input_path> <output_path>` 두
-인자를 전달합니다. 사용자가 Java 라이브러리로 구현할 wrapper는 성공 시 exit code 0과
-비어 있지 않은 출력 파일을 반환해야 합니다. 복호화 임시 파일은 worker가 삭제하지만,
+`solutions.drm.enabled=true`이면 선택한 provider로 파일을 처리합니다.
+
+- `command`는 실행 파일에 `<input_path> <output_path>`를 전달합니다. 성공 기준은 종료 코드 0과 비어 있지 않은 출력 파일입니다. `timeout_seconds`는 이 방식에 적용됩니다.
+- `fasoo_jpype`는 기존 Fasoo SDK JAR과 라이선스를 사용합니다. `fasoo_classpath`, `fasoo_fsdinit_dir`, `fasoo_fsn_code`를 설정하고 필요하면 JVM과 네이티브 라이브러리 경로도 설정합니다. 일반 파일은 그대로 파싱하고 Fasoo FSN 파일은 복호화한 뒤 파싱합니다. `service.drm.encrypt()`는 별도 호출로 FSN 파일을 생성합니다.
+
+복호화 임시 파일은 worker가 삭제하지만,
 canonical artifact와 DB 청크에는 평문이 남으므로 별도 접근·보존 정책이 필요합니다.

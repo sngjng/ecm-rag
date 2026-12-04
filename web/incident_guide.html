@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <title>로그분석 AI</title>
+    <title>로그분석</title>
     <style>
       :root {
         color-scheme: light;
@@ -65,7 +65,7 @@
 
       .brand,
       .topbar__actions,
-      .nav-link,
+
       .user-chip {
         display: flex;
         align-items: center;
@@ -81,25 +81,11 @@
         height: auto;
       }
 
-      .brand__divider {
-        width: 1px;
-        height: 22px;
-        background: var(--line);
-      }
-
-      .brand__label {
-        overflow: hidden;
-        font-weight: 750;
-        white-space: nowrap;
-        text-overflow: ellipsis;
-      }
-
       .topbar__actions {
         justify-content: flex-end;
         gap: 8px;
       }
 
-      .nav-link,
       .logout-button {
         min-height: 38px;
         padding: 0 13px;
@@ -113,7 +99,6 @@
         cursor: pointer;
       }
 
-      .nav-link:hover,
       .logout-button:hover {
         border-color: var(--primary);
         color: var(--primary);
@@ -187,7 +172,6 @@
 
       .hero h1 {
         margin: 0;
-        font-size: clamp(30px, 4vw, 48px);
         letter-spacing: -0.04em;
       }
 
@@ -308,6 +292,101 @@
         opacity: 0.65;
       }
 
+      .template-picker {
+        width: min(440px, calc(100% - 32px));
+        padding: clamp(18px, 5vw, 28px);
+        border: 1px solid var(--line);
+        border-radius: 22px;
+        color: var(--text);
+        background: var(--surface);
+        box-shadow: var(--shadow);
+      }
+
+      .template-picker::backdrop {
+        background: rgb(14 24 43 / 32%);
+        backdrop-filter: blur(3px);
+      }
+
+      .template-picker .field {
+        gap: 10px;
+        margin-top: 20px;
+      }
+
+      .template-picker label {
+        color: var(--muted);
+        font-size: 13px;
+      }
+
+      .template-picker select {
+        width: 100%;
+        padding: 6px;
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        color: inherit;
+        background: var(--surface-soft);
+        font: inherit;
+      }
+
+      .template-picker option {
+        padding: 9px 10px;
+        border-radius: 8px;
+      }
+
+      .template-picker option:checked {
+        color: var(--text);
+        background: var(--primary-soft);
+      }
+
+      .template-picker :is(select, button):focus-visible {
+        outline: 2px solid var(--primary);
+        outline-offset: 3px;
+      }
+
+      .template-picker .template-actions {
+        justify-content: flex-end;
+        gap: 8px;
+        margin-top: 20px;
+      }
+
+      .template-picker .button {
+        min-height: 40px;
+        padding-inline: 18px;
+        border-radius: 11px;
+        font-size: 13px;
+      }
+
+      .template-picker .button--secondary {
+        background: var(--surface-soft);
+      }
+
+      .template-picker .button--secondary:hover {
+        background: var(--primary-soft);
+      }
+
+      #template-picker-status:empty {
+        display: none;
+      }
+
+      .field__header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+
+      .button--secondary {
+        min-height: 34px;
+        padding: 0 12px;
+        border: 1px solid var(--line);
+        color: var(--text);
+        background: var(--surface);
+        font-size: 13px;
+      }
+
+      .button--secondary:hover {
+        background: var(--surface-soft);
+      }
+
       .template-actions,
       .analysis-actions {
         display: flex;
@@ -315,10 +394,6 @@
         justify-content: space-between;
         gap: 14px;
         margin-top: 16px;
-      }
-
-      .template-status.is-success {
-        color: var(--success);
       }
 
       .template-status.is-error,
@@ -471,8 +546,11 @@
         border-radius: 11px;
         color: #fff;
         background: var(--primary);
-        font-size: 11px;
-        font-weight: 800;
+      }
+
+      .message__avatar svg {
+        width: 18px;
+        height: 18px;
       }
 
       .message__bubble {
@@ -503,6 +581,16 @@
         opacity: 0.78;
       }
 
+      .message__question {
+        margin: 0 0 12px;
+        padding-bottom: 10px;
+        border-bottom: 1px solid var(--line);
+        color: var(--muted);
+        font-size: 13px;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+
       .message__text {
         margin: 0;
         line-height: 1.72;
@@ -511,7 +599,7 @@
       }
 
       /*
-       * 로그분석 AI의 답변은 관리자가 정의한 Markdown 템플릿을 따르므로
+       * 로그분석 답변은 관리자가 정의한 Markdown 템플릿을 따르므로
        * 제목, 목록, 인용문, 코드가 실제 문서처럼 읽히도록 표시한다.
        * 사용자 입력 메시지는 기존 pre-wrap 표현을 유지한다.
        */
@@ -690,12 +778,7 @@
           width: min(100% - 24px, 1180px);
         }
 
-        .brand__label,
         .user-chip,
-        .nav-link[data-secondary] {
-          display: none;
-        }
-
         .page {
           width: min(100% - 24px, 1040px);
           padding-top: 36px;
@@ -775,7 +858,9 @@
         }
       }
     </style>
-  </head>
+    <link rel="stylesheet" href="assets/workspace-navigation.css" />
+    <link rel="stylesheet" href="assets/page-title.css" />
+</head>
   <body>
     <header class="topbar">
       <div class="topbar__inner">
@@ -787,18 +872,8 @@
               alt="현대HDS"
             />
           </a>
-          <span class="brand__divider" aria-hidden="true"></span>
-          <span class="brand__label">IDC본부. 로그분석 AI</span>
         </div>
         <div class="topbar__actions">
-          <a class="nav-link" href="/search.html">문서 조회</a>
-          <a
-            class="nav-link"
-            href="/spl_upload.html"
-            data-uploader-only
-            data-secondary
-          >문서 업로드</a>
-          <a class="nav-link" href="/admin.html" data-admin-only hidden>데이터 관리</a>
           <div class="user-chip" hidden>
             <span id="user-avatar" class="user-chip__avatar">사</span>
             <span class="user-chip__text">
@@ -820,7 +895,7 @@
 
     <main class="page">
       <section class="hero">
-        <h1>로그분석 AI</h1>
+        <h1 class="page-title">로그분석</h1>
         <p>
           대량 로그에서 핵심 오류·예외·호출 지점을 추출하고 등록 지식을 내부적으로
           검색한 뒤 운영자가 실행할 수 있는 해결 가이드로 정리합니다.
@@ -832,28 +907,39 @@
           <div>
             <h2 id="template-title" class="panel__title">답변 템플릿</h2>
             <p class="panel__description">
-              모든 로그 분석과 자연어 답변은 아래 제목과 항목 순서를 반드시 따릅니다.
-              조회는 가능하지만 수정은 관리자만 할 수 있습니다.
+              선택한 템플릿의 제목과 항목 순서에 맞춰 분석 결과를 작성합니다.
             </p>
           </div>
-          <button id="save-template" class="button" type="button" hidden>
-            템플릿 저장
+          <button id="open-template-picker" class="button" type="button" aria-haspopup="dialog">
+            템플릿
           </button>
         </div>
         <textarea
           id="template-input"
           class="template-input"
           maxlength="4000"
-          aria-label="로그분석 AI 답변 템플릿"
+          aria-label="로그분석 답변 템플릿"
           readonly
         ></textarea>
         <div class="template-actions">
-          <p id="template-hint" class="field-hint">
-            템플릿을 불러오는 중입니다.
-          </p>
-          <p id="template-status" class="template-status" role="status"></p>
+          <p id="template-status" class="template-status" role="status">템플릿을 불러오는 중입니다.</p>
         </div>
       </section>
+
+      <dialog id="template-picker" class="template-picker" aria-labelledby="template-picker-title">
+        <form id="template-picker-form" method="dialog">
+          <h2 id="template-picker-title" class="panel__title">답변 템플릿 선택</h2>
+          <div class="field">
+            <label for="template-options">저장된 템플릿</label>
+            <select id="template-options" size="4" required></select>
+          </div>
+          <p id="template-picker-status" class="field-hint" role="status"></p>
+          <div class="template-actions">
+            <button id="close-template-picker" class="button button--secondary" type="button">닫기</button>
+            <button id="apply-template" class="button" type="submit" disabled>선택</button>
+          </div>
+        </form>
+      </dialog>
 
       <form id="analysis-form" class="panel">
         <div class="panel__header">
@@ -866,14 +952,19 @@
           </div>
         </div>
         <div class="field">
-          <label for="log-input">장애 로그</label>
+          <div class="field__header">
+            <label for="log-input">장애 로그</label>
+            <button id="choose-log-file" class="button button--secondary" type="button">파일 추가</button>
+            <input id="log-file" type="file" accept=".log,.txt,text/plain" hidden />
+          </div>
           <textarea
             id="log-input"
             class="log-input"
             maxlength="1000000"
             placeholder="ERROR, Exception, Traceback, ORA 오류 등이 포함된 로그를 붙여 넣으세요."
           ></textarea>
-          <p class="field-hint">최대 1,000,000자 · Ctrl+Enter로 분석</p>
+          <p class="field-hint">텍스트 로그(.log, .txt) · 최대 1,000,000자 · Ctrl+Enter로 분석</p>
+          <p id="log-file-status" class="template-status" role="status" hidden></p>
         </div>
         <div class="field">
           <label for="question-input">자연어 질문</label>
@@ -914,11 +1005,15 @@
         </div>
       </section>
 
-      <section id="conversation" class="conversation" aria-label="로그분석 AI 대화">
+      <section id="conversation" class="conversation" aria-label="로그분석 대화">
         <div class="message message--assistant">
-          <span class="message__avatar" aria-hidden="true">AI</span>
+          <span class="message__avatar" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+              <path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6m-6 4h6"></path>
+            </svg>
+          </span>
           <div class="message__bubble">
-            <span class="message__label">로그분석 AI</span>
+            <span class="message__label">로그분석</span>
             <p class="message__text">
               장애 로그를 붙여 넣고 필요한 내용을 질문해 주세요. 핵심 오류를 선별하고
               등록된 장애 지식을 내부적으로 조회해 템플릿 형식으로 안내합니다.
@@ -947,18 +1042,26 @@
       <p id="live-status" class="assistive-status" role="status" aria-live="polite"></p>
     </main>
 
+    <script src="assets/workspace-navigation.js"></script>
     <script>
       const templateInput = document.querySelector("#template-input");
-      const saveTemplateButton = document.querySelector("#save-template");
-      const templateHint = document.querySelector("#template-hint");
       const templateStatus = document.querySelector("#template-status");
+      const openTemplatePickerButton = document.querySelector("#open-template-picker");
+      const templatePicker = document.querySelector("#template-picker");
+      const templateOptions = document.querySelector("#template-options");
+      const templatePickerStatus = document.querySelector("#template-picker-status");
+      const applyTemplateButton = document.querySelector("#apply-template");
       const form = document.querySelector("#analysis-form");
       const logInput = document.querySelector("#log-input");
+      const logFileInput = document.querySelector("#log-file");
+      const chooseLogFileButton = document.querySelector("#choose-log-file");
+      const logFileStatus = document.querySelector("#log-file-status");
       const questionInput = document.querySelector("#question-input");
       const analyzeButton = document.querySelector("#analyze-button");
       const analyzeButtonLabel = document.querySelector("#analyze-button-label");
       const errorPanel = document.querySelector("#error-panel");
       const conversation = document.querySelector("#conversation");
+      const documentAvatar = conversation.querySelector(".message__avatar");
       const summary = document.querySelector("#analysis-summary");
       const incidentDiagram = document.querySelector("#incident-diagram");
       const incidentDiagramFlow = document.querySelector("#incident-diagram-flow");
@@ -968,7 +1071,8 @@
       );
       const liveStatus = document.querySelector("#live-status");
       const conversationHistory = [];
-      let isAdmin = false;
+      let templates = [];
+      let selectedTemplateKey = "";
 
       async function loadCurrentUser() {
         const response = await fetch("/api/v1/auth/me", {
@@ -992,19 +1096,7 @@
           uploader: "업로더 권한 · 등록 및 조회",
           viewer: "뷰어 권한 · 조회 전용",
         };
-        isAdmin = roles.includes("admin");
-        document.querySelectorAll("[data-admin-only]").forEach((element) => {
-          element.hidden = !isAdmin;
-        });
-        document.querySelectorAll("[data-uploader-only]").forEach((element) => {
-          element.hidden = !roles.some((role) => ["uploader", "admin"].includes(role));
-        });
-        templateInput.readOnly = !isAdmin;
-        saveTemplateButton.hidden = !isAdmin;
-        templateHint.textContent = isAdmin
-          ? "관리자는 템플릿을 수정하고 전체 사용자에게 적용할 수 있습니다."
-          : "현재 템플릿은 읽기 전용입니다. 변경은 관리자에게 요청해 주세요.";
-
+        window.workspaceNavigation.setUser(user);
         const identityParts = [
           `${user.employee_name} (${user.employee_id})`,
           user.department,
@@ -1026,19 +1118,19 @@
         return true;
       }
 
-      async function loadTemplate() {
-        const response = await fetch("/api/v1/incident-guide/template", {
+      async function loadTemplates() {
+        const response = await fetch("/api/v1/incident-guide/templates", {
           credentials: "same-origin",
         });
         if (response.status === 401) {
           window.location.replace("/login");
-          return;
+          return [];
         }
         const payload = await response.json();
         if (!response.ok) {
           throw new Error(payload.detail || "템플릿을 불러오지 못했습니다.");
         }
-        templateInput.value = payload.content || "";
+        return payload;
       }
 
       function setTemplateStatus(message, state = "") {
@@ -1046,33 +1138,78 @@
         templateStatus.className = `template-status${state ? ` is-${state}` : ""}`;
       }
 
-      async function saveTemplate() {
-        if (!isAdmin) return;
-        const content = templateInput.value.trim();
-        if (!content) {
-          setTemplateStatus("템플릿 내용을 입력해 주세요.", "error");
-          return;
-        }
-        saveTemplateButton.disabled = true;
-        setTemplateStatus("저장 중입니다.");
+      function showTemplate(template) {
+        selectedTemplateKey = template.template_key;
+        templateInput.value = template.content;
+        setTemplateStatus(template.name);
+      }
+
+      async function openTemplatePicker() {
+        openTemplatePickerButton.disabled = true;
+        templateOptions.replaceChildren();
+        applyTemplateButton.disabled = true;
+        templatePickerStatus.textContent = "템플릿을 불러오는 중입니다.";
+        templatePicker.showModal();
         try {
-          const response = await fetch("/api/v1/incident-guide/template", {
-            method: "PUT",
-            credentials: "same-origin",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ content }),
-          });
-          const payload = await response.json();
-          if (!response.ok) throw new Error(payload.detail || "템플릿 저장에 실패했습니다.");
-          templateInput.value = payload.content;
-          setTemplateStatus("공용 템플릿을 저장했습니다.", "success");
+          templates = await loadTemplates();
+          for (const template of templates) {
+            templateOptions.add(new Option(template.name, template.template_key));
+          }
+          templateOptions.value = selectedTemplateKey;
+          if (templateOptions.selectedIndex === -1 && templates.length) {
+            templateOptions.selectedIndex = 0;
+          }
+          applyTemplateButton.disabled = !templates.length;
+          templatePickerStatus.textContent = templates.length ? "" : "저장된 템플릿이 없습니다.";
         } catch (error) {
-          setTemplateStatus(
-            error instanceof Error ? error.message : String(error),
-            "error",
-          );
+          templatePickerStatus.textContent = error.message;
         } finally {
-          saveTemplateButton.disabled = false;
+          openTemplatePickerButton.disabled = false;
+        }
+      }
+
+      async function addLogFile() {
+        const file = logFileInput.files[0];
+        logFileInput.value = "";
+        if (!file) return;
+        chooseLogFileButton.disabled = true;
+        logFileStatus.hidden = false;
+        logFileStatus.classList.remove("is-error");
+        logFileStatus.textContent = "로그 파일을 읽는 중입니다.";
+        try {
+          if (file.size > logInput.maxLength * 4 + 3) {
+            throw new Error("로그 파일이 최대 입력 크기를 초과합니다.");
+          }
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          let text;
+          if (bytes[0] === 0xff && bytes[1] === 0xfe) {
+            text = new TextDecoder("utf-16le", { fatal: true }).decode(bytes);
+          } else if (bytes[0] === 0xfe && bytes[1] === 0xff) {
+            text = new TextDecoder("utf-16be", { fatal: true }).decode(bytes);
+          } else {
+            try {
+              text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+            } catch {
+              text = new TextDecoder("euc-kr", { fatal: true }).decode(bytes);
+            }
+          }
+          if (!text.trim() || text.includes("\u0000")) {
+            throw new Error("내용이 있는 텍스트 로그 파일을 선택해 주세요.");
+          }
+          const separator = logInput.value && !logInput.value.endsWith("\n") ? "\n" : "";
+          const combined = logInput.value + separator + text.replace(/\r\n?/g, "\n");
+          if (combined.length > logInput.maxLength) {
+            throw new Error("기존 입력과 파일을 합쳐 최대 1,000,000자까지 입력할 수 있습니다.");
+          }
+          logInput.value = combined;
+          logFileStatus.textContent = `${file.name} 파일을 추가했습니다.`;
+        } catch (error) {
+          logFileStatus.classList.add("is-error");
+          logFileStatus.textContent = error instanceof TypeError
+            ? "텍스트 인코딩을 확인해 주세요. UTF-8, UTF-16(BOM), CP949를 지원합니다."
+            : error.message;
+        } finally {
+          chooseLogFileButton.disabled = false;
         }
       }
 
@@ -1272,17 +1409,13 @@
         message.className = `message message--${role}`;
         if (status === "unavailable") message.classList.add("message--warning");
         if (role === "assistant") {
-          const avatar = document.createElement("span");
-          avatar.className = "message__avatar";
-          avatar.setAttribute("aria-hidden", "true");
-          avatar.textContent = "AI";
-          message.append(avatar);
+          message.append(documentAvatar.cloneNode(true));
         }
         const bubble = document.createElement("div");
         bubble.className = "message__bubble";
         const label = document.createElement("span");
         label.className = "message__label";
-        label.textContent = role === "assistant" ? "로그분석 AI" : "나";
+        label.textContent = role === "assistant" ? "로그분석" : "나";
         const content = document.createElement("div");
         content.className = "message__text";
         if (role === "assistant" && status !== "thinking") {
@@ -1360,6 +1493,11 @@
       }
 
       async function requestGuide() {
+        if (analyzeButton.disabled) return;
+        if (chooseLogFileButton.disabled) {
+          showError("로그 파일을 읽은 후 분석해 주세요.");
+          return;
+        }
         const logText = logInput.value.trim();
         const question = questionInput.value.trim();
         if (!logText && !question) {
@@ -1383,6 +1521,7 @@
             body: JSON.stringify({
               log_text: logText,
               question,
+              template_key: selectedTemplateKey || null,
               history: conversationHistory.slice(-8),
               limit: 8,
             }),
@@ -1396,7 +1535,7 @@
             throw new Error(
               typeof payload.detail === "string"
                 ? payload.detail
-                : "로그분석 AI 답변 생성에 실패했습니다.",
+                : "로그분석 답변 생성에 실패했습니다.",
             );
           }
           thinkingMessage.remove();
@@ -1405,6 +1544,12 @@
             payload.answer || "해결 가이드를 생성하지 못했습니다.",
             payload.generation_status,
           );
+          if (payload.question) {
+            const questionSummary = document.createElement("p");
+            questionSummary.className = "message__question";
+            questionSummary.textContent = `자연어 질문\n${payload.question}`;
+            answerMessage.querySelector(".message__text").before(questionSummary);
+          }
           renderAnalysis(payload.analysis);
           renderIncidentDiagram(payload.diagram);
           if (payload.generation_status === "completed") {
@@ -1417,7 +1562,7 @@
             { role: "assistant", content: payload.answer || "답변 생성 실패" },
           );
           questionInput.value = "";
-          liveStatus.textContent = "로그분석 AI 답변 생성을 완료했습니다.";
+          liveStatus.textContent = "로그분석 답변 생성을 완료했습니다.";
         } catch (error) {
           thinkingMessage.remove();
           const detail = error instanceof Error ? error.message : String(error);
@@ -1501,7 +1646,17 @@
           form.requestSubmit();
         }
       });
-      saveTemplateButton.addEventListener("click", saveTemplate);
+      openTemplatePickerButton.addEventListener("click", openTemplatePicker);
+      document.querySelector("#close-template-picker").addEventListener("click", () => templatePicker.close());
+      document.querySelector("#template-picker-form").addEventListener("submit", (event) => {
+        event.preventDefault();
+        const template = templates.find((item) => item.template_key === templateOptions.value);
+        if (!template) return;
+        showTemplate(template);
+        templatePicker.close();
+      });
+      chooseLogFileButton.addEventListener("click", () => logFileInput.click());
+      logFileInput.addEventListener("change", addLogFile);
       document.querySelector("#logout").addEventListener("click", async () => {
         await fetch("/api/v1/auth/logout", {
           method: "POST",
@@ -1511,7 +1666,13 @@
       });
 
       loadCurrentUser()
-        .then((authenticated) => authenticated && loadTemplate())
+        .then(async (authenticated) => {
+          if (!authenticated) return;
+          const [defaultTemplate] = await loadTemplates();
+          if (selectedTemplateKey) return;
+          if (defaultTemplate) showTemplate(defaultTemplate);
+          else setTemplateStatus("저장된 템플릿이 없습니다.", "error");
+        })
         .catch((error) => {
           const detail = error instanceof Error ? error.message : String(error);
           showError(detail);

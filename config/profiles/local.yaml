@@ -90,9 +90,15 @@ solutions:
     table_mode: accurate
     do_cell_matching: true
   drm:
-    enabled: false
+    enabled: "${RAG_DRM_ENABLED:-false}"
     command: "${RAG_DRM_COMMAND:-}"
     timeout_seconds: 120
+    provider: "${RAG_DRM_PROVIDER:-command}"
+    fasoo_classpath: "${RAG_DRM_FASOO_CLASSPATH:-}"
+    fasoo_fsdinit_dir: "${RAG_DRM_FASOO_FSDINIT_DIR:-}"
+    fasoo_fsn_code: "${RAG_DRM_FASOO_FSN_CODE:-}"
+    jvm_path: "${RAG_DRM_JVM_PATH:-}"
+    native_library_path: "${RAG_DRM_NATIVE_LIBRARY_PATH:-}"
   jar_decompiler:
     backend: cfr
     java_command: "${RAG_JAVA_COMMAND:-java}"
@@ -109,7 +115,7 @@ ingestion:
     enabled: true
     max_candidates: 5
   allowed_extensions:
-    document: [.pdf, .pptx, .docx, .txt, .md]
+    document: [.pdf, .pptx, .xlsx, .docx, .txt, .md]
     incident: [.txt, .md]
     error_trace: [.log, .txt]
     source_code: [.py, .java, .jar, .sql, .js, .sh, .yml, .yaml]
@@ -154,6 +160,7 @@ security:
   authentication:
     enabled: "${RAG_AUTH_ENABLED:-false}"
     provider: development_stub
+    python_module_name: "${RAG_AUTH_PYTHON_MODULE:-login}"
     java_command: "${RAG_AUTH_COMMAND:-}"
     jvm_path: "${RAG_AUTH_JVM_PATH:-}"
     java_base_dir: "${RAG_AUTH_JAVA_DIR:-}"

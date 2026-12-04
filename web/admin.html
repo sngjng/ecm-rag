@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>ECM-RAG 데이터 관리</title>
+    <title>관리자 페이지</title>
     <style>
       :root {
         color-scheme: light;
@@ -50,9 +50,9 @@
         position: sticky;
         top: 0;
         z-index: 20;
-        color: #fff;
-        background: rgba(13, 27, 52, 0.96);
-        backdrop-filter: blur(14px);
+        border-bottom: 1px solid var(--line);
+        color: var(--ink);
+        background: var(--surface);
       }
 
       .topbar__inner {
@@ -65,7 +65,6 @@
       }
 
       .brand,
-      .topbar__nav,
       .section-head,
       .toolbar,
       .pagination,
@@ -89,30 +88,6 @@
         background: #fff;
       }
 
-      .brand__divider {
-        width: 1px;
-        height: 24px;
-        background: rgba(255, 255, 255, 0.28);
-      }
-
-      .topbar__nav {
-        gap: 8px;
-      }
-
-      .topbar__nav a {
-        padding: 9px 13px;
-        color: #dce5ff;
-        border-radius: 9px;
-        text-decoration: none;
-        font-size: 14px;
-      }
-
-      .topbar__nav a:hover,
-      .topbar__nav a[aria-current="page"] {
-        color: #fff;
-        background: rgba(255, 255, 255, 0.12);
-      }
-
       .page {
         width: min(1440px, calc(100% - 56px));
         margin: 0 auto;
@@ -128,7 +103,6 @@
 
       .hero h1 {
         margin: 0 0 8px;
-        font-size: 30px;
         letter-spacing: -0.04em;
       }
 
@@ -223,6 +197,22 @@
 
       .toolbar {
         gap: 8px;
+      }
+
+      .toolbar__checkbox {
+        display: inline-flex;
+        flex: 0 0 auto;
+        align-items: center;
+        gap: 6px;
+        white-space: nowrap;
+        cursor: pointer;
+      }
+
+      .toolbar__checkbox input[type="checkbox"] {
+        width: 16px;
+        height: 16px;
+        margin: 0;
+        padding: 0;
       }
 
       input,
@@ -486,6 +476,29 @@
         font-size: 12px;
       }
 
+      .job-progress {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin-top: 4px;
+        color: var(--muted);
+        white-space: nowrap;
+      }
+
+      .job-progress progress {
+        width: 68px;
+        height: 8px;
+        accent-color: var(--primary);
+      }
+
+      #template-form-error {
+        color: #a72b35;
+      }
+
+      #template-form-error[hidden] {
+        display: none;
+      }
+
       .dialog-actions {
         justify-content: flex-end;
         gap: 8px;
@@ -521,31 +534,40 @@
         }
       }
     </style>
-  </head>
-  <body>
+    <link rel="stylesheet" href="assets/workspace-navigation.css" />
+    <link rel="stylesheet" href="assets/page-title.css" />
+</head>
+  <body data-workspace-fetch-user>
     <header class="topbar">
       <div class="topbar__inner">
         <div class="brand">
           <a href="./" aria-label="첫 화면으로 이동">
             <img src="/assets/hyundai-hds-logo.png" alt="현대HDS" />
           </a>
-          <span class="brand__divider" aria-hidden="true"></span>
-          <span>ECM-RAG 데이터 관리</span>
         </div>
-        <nav class="topbar__nav" aria-label="주요 메뉴">
-          <a href="/spl_upload.html">문서 업로드</a>
-          <a href="/search.html">문서 조회</a>
-          <a href="/admin.html" aria-current="page">데이터 관리</a>
-        </nav>
+        <div class="workspace-header-actions">
+          <button id="refresh-current" class="button" type="button" title="상단 집계와 현재 탭의 데이터를 다시 불러옵니다">새로고침</button>
+          <div class="account-actions" data-workspace-account hidden>
+            <div class="account-chip">
+              <span class="account-avatar" data-account-avatar aria-hidden="true"></span>
+              <span class="account-name" data-account-name></span>
+              <span class="account-role" data-account-role role="img">
+                <img src="assets/role-uploader-ant.svg?v=20261023-2" data-role-icon="uploader" alt="" hidden />
+                <img src="assets/role-admin-shield.svg" data-role-icon="admin" alt="" hidden />
+                <img src="assets/role-viewer-popcorn.svg?v=20261023-2" data-role-icon="viewer" alt="" hidden />
+              </span>
+            </div>
+            <button type="button" class="account-logout" data-workspace-logout>로그아웃</button>
+          </div>
+        </div>
       </div>
     </header>
 
     <main class="page">
       <section class="hero">
         <div>
-          <h1>데이터 관리</h1>
+          <h1 class="page-title">관리자 페이지</h1>
         </div>
-        <button id="refresh-all" class="button" type="button">전체 새로고침</button>
       </section>
 
       <section class="stats" aria-label="데이터 현황">
@@ -562,6 +584,8 @@
         <button class="tab" type="button" role="tab" data-panel="chunks" aria-selected="false">검색 청크 · pgvector</button>
         <button class="tab" type="button" role="tab" data-panel="jobs" aria-selected="false">처리 작업</button>
         <button class="tab" type="button" role="tab" data-panel="roles" aria-selected="false">사용자 권한</button>
+        <button class="tab" type="button" role="tab" data-panel="templates" aria-selected="false">템플릿 관리</button>
+        <button class="tab" type="button" role="tab" data-panel="asset-types" aria-selected="false">자산유형 관리</button>
       </div>
 
       <section id="panel-assets" class="panel">
@@ -579,14 +603,16 @@
               <option value="error_trace">오류 로그</option>
               <option value="source_code">소스 코드</option>
             </select>
-            <label><input id="include-deleted" type="checkbox" /> 삭제 포함</label>
+            <label class="toolbar__checkbox">
+              <input id="include-deleted" type="checkbox" />
+              <span>삭제 포함</span>
+            </label>
             <button id="asset-search" class="button" type="button">조회</button>
-            <button id="asset-add" class="button button--primary" type="button">자산 추가</button>
           </div>
         </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>제목</th><th>유형</th><th>시스템 / 소유부서</th><th>버전</th><th>청크</th><th>상태</th><th>수정일</th><th>관리</th></tr></thead>
+            <thead><tr><th>제목</th><th>유형</th><th>시스템 / 소유부서 / 업로더</th><th>버전</th><th>청크</th><th>상태</th><th>수정일</th><th>관리</th></tr></thead>
             <tbody id="asset-rows"></tbody>
           </table>
           <div id="asset-empty" class="empty" hidden>조회된 자산이 없습니다.</div>
@@ -622,6 +648,8 @@
           <div>
             <h2>문서 처리 작업</h2>
             <p>ingestion_jobs 상태와 오류를 확인하고 실패 작업을 재시도합니다.</p>
+            <p id="job-sync-status">5초마다 작업 상태를 갱신합니다.</p>
+            <p id="job-last-update" hidden></p>
           </div>
           <div class="toolbar">
             <select id="job-status" aria-label="작업 상태">
@@ -661,13 +689,75 @@
         </div>
         <div id="role-pagination" class="pagination"></div>
       </section>
+
+      <section id="panel-templates" class="panel" hidden>
+        <div class="section-head">
+          <div>
+            <h2>템플릿 관리</h2>
+            <p>로그분석에서 선택할 수 있는 답변 양식을 관리합니다.</p>
+          </div>
+          <button id="template-add" class="button button--primary" type="button">템플릿 등록</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>템플릿 이름</th><th>최종 변경자</th><th>수정일</th><th>관리</th></tr></thead>
+            <tbody id="template-rows"></tbody>
+          </table>
+          <div id="template-empty" class="empty" hidden>등록된 템플릿이 없습니다.</div>
+        </div>
+      </section>
+      <section id="panel-asset-types" class="panel" hidden>
+        <div class="section-head">
+          <div><h2>자산유형 관리</h2><p>문서 업로드에 표시되는 유형을 관리합니다.</p></div>
+          <button id="new-asset-type" class="button button--primary" type="button">유형 추가</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>유형 이름</th><th>처리 방식</th><th>상태</th><th>관리</th></tr></thead>
+            <tbody id="asset-type-rows"></tbody>
+          </table>
+        </div>
+      </section>
     </main>
+
+    <dialog id="template-dialog" aria-labelledby="template-dialog-title">
+      <form id="template-form">
+        <div class="dialog-head"><h2 id="template-dialog-title">템플릿 등록</h2></div>
+        <div class="dialog-body">
+          <div class="field field--wide">
+            <label for="template-name">템플릿 이름 *</label>
+            <input id="template-name" maxlength="100" required />
+          </div>
+          <div class="field field--wide">
+            <label for="template-content">답변 양식(Markdown) *</label>
+            <textarea id="template-content" rows="12" maxlength="4000" placeholder="# 장애 해결 가이드&#10;&#10;## 핵심 장애 요약" required></textarea>
+            <p id="template-form-error" class="field__hint" role="alert" hidden></p>
+          </div>
+        </div>
+        <div class="dialog-actions">
+          <button id="template-cancel" class="button" data-close="template-dialog" type="button">취소</button>
+          <button id="template-save" class="button button--primary" type="submit">저장</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="asset-type-dialog" aria-labelledby="asset-type-dialog-title">
+      <form id="asset-type-form">
+        <div class="dialog-head"><h2 id="asset-type-dialog-title">자산유형 추가</h2></div>
+        <div class="dialog-body">
+          <div class="field field--wide"><label for="asset-type-label">유형 이름</label><input id="asset-type-label" maxlength="100" required /></div>
+          <div class="field field--wide"><label for="asset-type-parser">처리 방식</label><select id="asset-type-parser" required><option value="document">일반 문서</option><option value="incident">장애 사례</option><option value="error_trace">오류 로그</option><option value="source_code">소스 코드</option></select><span class="field__hint">허용 확장자와 파일을 읽는 방식을 결정합니다.</span></div>
+          <p id="asset-type-form-error" class="field__hint field--wide" role="alert" hidden></p>
+        </div>
+        <div class="dialog-actions"><button id="asset-type-cancel" class="button" type="button">취소</button><button id="asset-type-save" class="button button--primary" type="submit">저장</button></div>
+      </form>
+    </dialog>
 
     <dialog id="asset-dialog">
       <form id="asset-form">
         <div class="dialog-head"><h2 id="asset-dialog-title">자산 추가</h2><p>문서자산의 업무 분류와 소유 정보를 입력합니다.</p></div>
         <div class="dialog-body">
-          <div class="field"><label for="form-asset-type">자산 유형 *</label><select id="form-asset-type" required><option value="document">일반 문서</option><option value="incident">장애 사례</option><option value="error_trace">오류 로그</option><option value="source_code">소스 코드</option></select></div>
+          <div class="field"><label for="form-asset-type">자산 유형 *</label><select id="form-asset-type" required></select></div>
           <div class="field"><label for="form-asset-subtype">하위 유형 *</label><input id="form-asset-subtype" value="general" maxlength="100" required /></div>
           <div class="field field--wide"><label for="form-asset-title">제목 *</label><input id="form-asset-title" maxlength="300" required /></div>
           <div class="field"><label for="form-system-name">시스템명</label><input id="form-system-name" maxlength="200" /></div>
@@ -676,7 +766,12 @@
           <div class="field"><label for="form-product">제품명</label><input id="form-product" maxlength="200" /></div>
           <div class="field"><label for="form-owner-org">소유 부서</label><input id="form-owner-org" maxlength="200" /></div>
           <div class="field"><label for="form-security">보안 등급 *</label><input id="form-security" value="internal" maxlength="50" required /></div>
-          <div class="field field--wide"><label for="form-asset-metadata">추가 메타데이터(JSON)</label><textarea id="form-asset-metadata">{}</textarea></div>
+          <div class="field field--wide">
+            <label for="form-asset-metadata">추가 메타데이터(JSON)</label>
+            <textarea id="form-asset-metadata" aria-describedby="asset-metadata-hint">{}</textarea>
+            <button id="asset-metadata-example" class="button button--small" type="button">예시 입력</button>
+            <span id="asset-metadata-hint" class="field__hint">관리번호와 문서구분 예시를 입력한 뒤 필요한 값으로 수정하세요.</span>
+          </div>
         </div>
         <div class="dialog-actions"><button class="button" type="button" data-close="asset-dialog">취소</button><button class="button button--primary" type="submit">저장</button></div>
       </form>
@@ -729,16 +824,29 @@
 
     <div id="toast" class="toast" role="status" hidden></div>
 
+    <script src="assets/workspace-navigation.js"></script>
     <script>
       const API = "/api/v1/admin";
+      const INCIDENT_API = "/api/v1/incident-guide";
       const PAGE_SIZE = 50;
       const state = { assets: [], chunks: [], versions: [], roles: [], assetOffset: 0, chunkOffset: 0, jobOffset: 0, roleOffset: 0, editingAsset: null, editingChunk: null, editingRole: null };
+      const watchedJobs = new Map();
+      const retryingJobs = new Set();
+      const jobStatusLabels = { queued: "대기", processing: "처리 중", completed: "완료", failed: "실패", cancelled: "취소" };
+      let jobListRevision = 0;
+      let jobListLoading = false;
+      let jobPollRunning = false;
+      let editingTemplateKey = null;
       const rolePresentation = {
         viewer: { label: "뷰어", icon: '<img src="/assets/role-viewer-popcorn.svg?v=20261023-2" alt="" />', description: "조회 전용" },
         uploader: { label: "업로더", icon: '<img src="/assets/role-uploader-ant.svg?v=20261023-2" alt="" />', description: "등록·조회" },
         admin: { label: "관리자", icon: '<img src="/assets/role-admin-shield.svg" alt="" />', description: "전체 권한" },
       };
       const $ = (id) => document.getElementById(id);
+      const parserLabels = Object.fromEntries(Array.from($("asset-type-parser").options,
+        (option) => [option.value, option.text]));
+      let assetTypes = new Map();
+      let editingAssetType = null;
 
       function escapeHtml(value) {
         return String(value ?? "").replace(/[&<>'"]/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[character]);
@@ -777,8 +885,8 @@
         toastTimer = setTimeout(() => { $("toast").hidden = true; }, 4500);
       }
 
-      async function api(path, options = {}) {
-        const response = await fetch(`${API}${path}`, { credentials: "same-origin", ...options, headers: { ...(options.body ? { "Content-Type": "application/json" } : {}), ...(options.headers || {}) } });
+      async function api(path, options = {}, base = API) {
+        const response = await fetch(`${base}${path}`, { credentials: "same-origin", ...options, headers: { ...(options.body ? { "Content-Type": "application/json" } : {}), ...(options.headers || {}) } });
         if (response.status === 401) {
           location.href = "/login";
           throw new Error("로그인이 필요합니다.");
@@ -818,7 +926,7 @@
         const data = await api(`/assets?${params}`);
         state.assets = data.items;
         $("asset-empty").hidden = data.items.length > 0;
-        $("asset-rows").innerHTML = data.items.map((item) => `<tr><td><div class="cell-title">${escapeHtml(item.title)}</div><div class="mono">${escapeHtml(item.asset_id)}</div></td><td>${escapeHtml(item.asset_type)}<br /><span class="badge">${escapeHtml(item.subtype)}</span></td><td>${escapeHtml(item.system_name || "-")}<br /><span class="muted">${escapeHtml(item.owner_org || "-")}</span></td><td>${item.version_count}</td><td>${item.chunk_count}</td><td>${item.deleted_at ? '<span class="badge badge--bad">삭제</span>' : '<span class="badge badge--ok">활성</span>'}</td><td>${formatDate(item.updated_at)}</td><td><div class="actions">${item.deleted_at ? `<button class="button button--small" data-restore="${item.asset_id}">복구</button>` : `<button class="button button--small" data-edit-asset="${item.asset_id}">수정</button><button class="button button--small button--danger" data-delete-asset="${item.asset_id}">삭제</button>`}</div></td></tr>`).join("");
+        $("asset-rows").innerHTML = data.items.map((item) => `<tr><td><div class="cell-title">${escapeHtml(item.title)}</div><div class="mono">${escapeHtml(item.asset_id)}</div></td><td>${escapeHtml(assetTypes.get(item.asset_type)?.label || item.asset_type)}<br /><span class="badge">${escapeHtml(item.subtype)}</span></td><td>${escapeHtml(item.system_name || "-")}<br /><span class="muted">${escapeHtml(item.owner_org || "-")}</span><br /><span class="muted">${escapeHtml(item.uploader_name || "-")}</span></td><td>${item.version_count}</td><td>${item.chunk_count}</td><td>${item.deleted_at ? '<span class="badge badge--bad">삭제</span>' : '<span class="badge badge--ok">활성</span>'}</td><td>${formatDate(item.updated_at)}</td><td><div class="actions">${item.deleted_at ? `<button class="button button--small" data-restore="${item.asset_id}">복구</button>` : `<button class="button button--small" data-edit-asset="${item.asset_id}">수정</button><button class="button button--small button--danger" data-delete-asset="${item.asset_id}">삭제</button>`}</div></td></tr>`).join("");
         renderPagination("asset-pagination", data.total, offset, loadAssets);
         bindAssetActions();
         await refreshAssetOptions();
@@ -869,18 +977,116 @@
         });
       }
 
-      async function loadJobs(offset = 0) {
-        state.jobOffset = offset;
-        const params = new URLSearchParams({ limit: PAGE_SIZE, offset });
-        if ($("job-status").value) params.set("status", $("job-status").value);
-        const data = await api(`/jobs?${params}`);
+      function recordJobStatuses(items, watchNew = false) {
+        const settled = [];
+        for (const item of items) {
+          const previous = watchedJobs.get(item.job_id);
+          const updatedAt = Date.parse(item.updated_at) || 0;
+          if (retryingJobs.has(item.job_id) || (previous && updatedAt < previous.updatedAt)) continue;
+          if (item.status === "queued" || item.status === "processing") {
+            if (previous || watchNew) {
+              watchedJobs.set(item.job_id, { title: item.title || previous?.title, updatedAt });
+            }
+          } else if (previous && ["completed", "failed", "cancelled"].includes(item.status)) {
+            watchedJobs.delete(item.job_id);
+            settled.push({ title: item.title || previous.title, status: item.status });
+          }
+        }
+        if (!settled.length) return;
+        const counts = ["completed", "failed", "cancelled"].map((status) => {
+          const count = settled.filter((item) => item.status === status).length;
+          return count ? `${jobStatusLabels[status]} ${count}건` : "";
+        }).filter(Boolean);
+        const [first] = settled;
+        const message = settled.length === 1 && first.title
+          ? `${first.title} 처리 ${jobStatusLabels[first.status]}`
+          : `문서 처리 작업 ${counts.join(" · ")}`;
+        $("job-last-update").textContent = message;
+        $("job-last-update").hidden = false;
+        notify(message, settled.some((item) => item.status === "failed") ? "error" : "success");
+        loadStats().catch(console.warn);
+      }
+
+      function jobProgressMarkup(item) {
+        const { processed_items: done, total_items: total } = item;
+        if (item.status !== "processing" || !Number.isFinite(done) || !Number.isFinite(total) || total <= 0) return "";
+        const value = Math.min(Math.max(0, done), total);
+        return `<span class="job-progress"><progress max="${total}" value="${value}" aria-label="현재 단계 진행률"></progress><span>${value.toLocaleString()} / ${total.toLocaleString()}</span></span>`;
+      }
+
+      function renderJobs(data, offset) {
         $("job-empty").hidden = data.items.length > 0;
-        $("job-rows").innerHTML = data.items.map((item) => `<tr><td><div class="cell-title">${escapeHtml(item.title)}</div><span>${escapeHtml(item.source_filename)}</span><div class="mono">${escapeHtml(item.job_id)}</div></td><td><span class="badge ${item.status === "completed" ? "badge--ok" : item.status === "failed" ? "badge--bad" : "badge--run"}">${escapeHtml(item.status)}</span></td><td>${escapeHtml(item.processing_stage || "-")}<br /><span>${escapeHtml(item.progress_detail || "")}</span></td><td>${item.attempts} / ${item.max_attempts}</td><td>${item.chunk_count}</td><td><span class="cell-error">${escapeHtml(item.error_detail || "-")}</span></td><td>${formatDate(item.updated_at)}</td><td>${["failed", "cancelled"].includes(item.status) ? `<button class="button button--small" data-retry="${item.job_id}">재시도</button>` : "-"}</td></tr>`).join("");
-        renderPagination("job-pagination", data.total, offset, loadJobs);
-        document.querySelectorAll("[data-retry]").forEach((button) => button.onclick = async () => {
-          if (!confirm("이 작업을 처음부터 다시 처리하시겠습니까?")) return;
-          try { await api(`/jobs/${button.dataset.retry}/retry`, { method: "POST" }); notify("작업을 재처리 대기열에 등록했습니다."); await refreshCurrent(); } catch (error) { notify(error.message, "error"); }
+        $("job-rows").innerHTML = data.items.map((item) => `<tr><td><div class="cell-title">${escapeHtml(item.title)}</div><span>${escapeHtml(item.source_filename)}</span><div class="mono">${escapeHtml(item.job_id)}</div></td><td><span class="badge ${item.status === "completed" ? "badge--ok" : item.status === "failed" ? "badge--bad" : "badge--run"}">${escapeHtml(jobStatusLabels[item.status] || item.status)}</span></td><td>${escapeHtml(item.processing_stage || "-")}<br /><span>${escapeHtml(item.progress_detail || "")}</span>${jobProgressMarkup(item)}</td><td>${item.attempts} / ${item.max_attempts}</td><td>${item.chunk_count}</td><td><span class="cell-error">${escapeHtml(item.error_detail || "-")}</span></td><td>${formatDate(item.updated_at)}</td><td>${["failed", "cancelled"].includes(item.status) ? `<button class="button button--small" data-retry="${escapeHtml(item.job_id)}" ${retryingJobs.has(item.job_id) ? "disabled" : ""}>재시도</button>` : "-"}</td></tr>`).join("");
+        renderPagination("job-pagination", data.total, offset, (page) => loadJobs(page).catch((error) => notify(error.message, "error")));
+        $("job-rows").querySelectorAll("[data-retry]").forEach((button) => {
+          button.onclick = () => retryJob(data.items.find((item) => item.job_id === button.dataset.retry), button);
         });
+      }
+
+      async function retryJob(item, button) {
+        const id = item.job_id;
+        if (retryingJobs.has(id) || !confirm("이 작업을 처음부터 다시 처리하시겠습니까?")) return;
+        retryingJobs.add(id);
+        button.disabled = true;
+        try {
+          const queued = await api(`/jobs/${encodeURIComponent(id)}/retry`, { method: "POST" });
+          watchedJobs.set(id, { title: item.title, updatedAt: Date.parse(queued.updated_at) || 0 });
+          notify("작업을 재처리 대기열에 등록했습니다.");
+        } catch (error) {
+          notify(error.message, "error");
+          return;
+        } finally {
+          retryingJobs.delete(id);
+          button.disabled = false;
+        }
+        refreshCurrent().catch((error) => notify(error.message, "error"));
+      }
+
+      async function loadJobs(offset = 0) {
+        const revision = ++jobListRevision;
+        jobListLoading = true;
+        state.jobOffset = offset;
+        try {
+          const params = new URLSearchParams({ limit: PAGE_SIZE, offset });
+          if ($("job-status").value) params.set("status", $("job-status").value);
+          const data = await api(`/jobs?${params}`);
+          if (revision !== jobListRevision) return new Set();
+          if (offset > 0 && offset >= data.total) {
+            return await loadJobs(Math.floor(Math.max(0, data.total - 1) / PAGE_SIZE) * PAGE_SIZE);
+          }
+          recordJobStatuses(data.items, true);
+          renderJobs(data, offset);
+          $("job-sync-status").textContent = `최근 갱신 ${formatDate(Date.now())} · 5초마다 갱신`;
+          return new Set(data.items.map((item) => item.job_id));
+        } finally {
+          if (revision === jobListRevision) jobListLoading = false;
+        }
+      }
+
+      async function pollJobProgress() {
+        if (document.hidden || jobPollRunning || jobListLoading) return;
+        const visible = !$("panel-jobs").hidden;
+        if (!visible && !watchedJobs.size) return;
+        jobPollRunning = true;
+        try {
+          const listed = visible ? await loadJobs(state.jobOffset) : new Set();
+          const ids = [...watchedJobs.keys()].filter((id) => !listed.has(id));
+          for (let offset = 0; offset < ids.length; offset += PAGE_SIZE) {
+            const batch = ids.slice(offset, offset + PAGE_SIZE);
+            const snapshot = new Map(batch.map((id) => [id, watchedJobs.get(id)]));
+            const params = new URLSearchParams(batch.map((id) => ["job_id", id]));
+            const { items } = await api(`/jobs/statuses?${params}`);
+            const returned = new Set(items.map((item) => item.job_id));
+            for (const [id, watch] of snapshot) {
+              if (!returned.has(id) && watchedJobs.get(id) === watch) watchedJobs.delete(id);
+            }
+            recordJobStatuses(items.filter((item) => watchedJobs.get(item.job_id) === snapshot.get(item.job_id)));
+          }
+        } catch {
+          $("job-sync-status").textContent = "작업 상태를 갱신하지 못했습니다. 다시 확인 중입니다.";
+        } finally {
+          jobPollRunning = false;
+        }
       }
 
       async function loadRoles(offset = 0) {
@@ -905,8 +1111,13 @@
       function openAssetDialog(item = null) {
         state.editingAsset = item;
         $("asset-dialog-title").textContent = item ? "자산 수정" : "자산 추가";
-        $("form-asset-type").disabled = Boolean(item);
-        $("form-asset-type").value = item?.asset_type || "document";
+        const type = $("form-asset-type");
+        type.replaceChildren(...[...assetTypes.values()]
+          .filter((row) => !row.archived_at || row.code === item?.asset_type)
+          .map((row) => new Option(row.label, row.code)));
+        if (item && !assetTypes.has(item.asset_type)) type.add(new Option(item.asset_type, item.asset_type));
+        if (item) type.value = item.asset_type;
+        type.disabled = Boolean(item);
         $("form-asset-subtype").value = item?.subtype || "general";
         $("form-asset-title").value = item?.title || "";
         $("form-system-name").value = item?.system_name || "";
@@ -949,6 +1160,98 @@
         $("role-dialog").showModal();
       }
 
+      async function loadAssetTypes() {
+        const { items } = await api("/asset-types");
+        assetTypes = new Map(items.map((item) => [item.code, item]));
+        const filter = $("asset-type");
+        const selected = filter.value;
+        filter.replaceChildren(new Option("전체 유형", ""), ...items.map((item) =>
+          new Option(item.archived_at ? `${item.label} (삭제)` : item.label, item.code)));
+        filter.value = assetTypes.has(selected) ? selected : "";
+        $("asset-type-rows").innerHTML = items.map((item) => `
+          <tr><td>${escapeHtml(item.label)}</td><td>${escapeHtml(parserLabels[item.parser_type])}</td>
+          <td>${item.archived_at ? "삭제" : "사용 중"}</td><td><div class="actions">
+            ${item.archived_at ? "" : `<button class="button button--small" data-edit-type="${escapeHtml(item.code)}">수정</button>
+            <button class="button button--small button--danger" data-delete-type="${escapeHtml(item.code)}">삭제</button>`}
+          </div></td></tr>`).join("");
+      }
+
+      function openAssetTypeDialog(type = null) {
+        editingAssetType = type;
+        $("asset-type-dialog-title").textContent = type ? "자산유형 수정" : "자산유형 추가";
+        $("asset-type-label").value = type?.label || "";
+        $("asset-type-parser").value = type?.parser_type || "document";
+        $("asset-type-parser").disabled = Boolean(type);
+        $("asset-type-form-error").hidden = true;
+        $("asset-type-dialog").showModal();
+      }
+
+      $("new-asset-type").onclick = () => openAssetTypeDialog();
+      $("asset-type-cancel").onclick = () => $("asset-type-dialog").close();
+      $("asset-type-rows").onclick = async (event) => {
+        const button = event.target.closest("button");
+        if (!button) return;
+        if (button.dataset.editType) return openAssetTypeDialog(assetTypes.get(button.dataset.editType));
+        const type = assetTypes.get(button.dataset.deleteType);
+        if (!type || !confirm(`‘${type.label}’ 유형을 업로드 목록에서 삭제하시겠습니까? 기존 자산은 계속 조회할 수 있습니다.`)) return;
+        button.disabled = true;
+        try {
+          await api(`/asset-types/${encodeURIComponent(type.code)}`, { method: "DELETE" });
+          notify("자산 유형을 삭제했습니다.");
+          await loadAssetTypes();
+        } catch (error) { notify(error.message, "error"); }
+        finally { button.disabled = false; }
+      };
+
+      $("asset-type-form").onsubmit = async (event) => {
+        event.preventDefault();
+        const editing = editingAssetType;
+        const payload = { label: $("asset-type-label").value.trim() };
+        if (!editing) payload.parser_type = $("asset-type-parser").value;
+        const save = $("asset-type-save");
+        const formError = $("asset-type-form-error");
+        formError.hidden = true;
+        save.disabled = true;
+        try {
+          await api(editing ? `/asset-types/${encodeURIComponent(editing.code)}` : "/asset-types", {
+            method: editing ? "PATCH" : "POST", body: JSON.stringify(payload),
+          });
+          $("asset-type-dialog").close();
+          notify("자산 유형을 저장했습니다.");
+          await loadAssetTypes();
+        } catch (error) {
+          if ($("asset-type-dialog").open) {
+            formError.textContent = error.message;
+            formError.hidden = false;
+          } else notify(error.message, "error");
+        } finally { save.disabled = false; }
+      };
+
+      async function loadTemplates() {
+        const templates = await api("/templates", {}, INCIDENT_API);
+        $("template-rows").innerHTML = templates.map((template) => `
+          <tr>
+            <td>${escapeHtml(template.name)}</td>
+            <td>${escapeHtml(template.updated_by || "-")}</td>
+            <td>${formatDate(template.updated_at)}</td>
+            <td><button class="button button--small" data-edit-template="${escapeHtml(template.template_key)}" type="button">수정</button></td>
+          </tr>
+        `).join("");
+        $("template-empty").hidden = templates.length > 0;
+        $("template-rows").querySelectorAll("[data-edit-template]").forEach((button) => {
+          button.onclick = () => openTemplateEditor(templates.find((item) => item.template_key === button.dataset.editTemplate));
+        });
+      }
+
+      function openTemplateEditor(template = null) {
+        editingTemplateKey = template?.template_key ?? null;
+        $("template-dialog-title").textContent = template ? "템플릿 수정" : "템플릿 등록";
+        $("template-name").value = template?.name ?? "";
+        $("template-content").value = template?.content ?? "";
+        $("template-form-error").hidden = true;
+        $("template-dialog").showModal();
+      }
+
       async function refreshCurrent() {
         await loadStats();
         const selected = document.querySelector('.tab[aria-selected="true"]').dataset.panel;
@@ -956,26 +1259,86 @@
         if (selected === "chunks") await loadChunks(state.chunkOffset);
         if (selected === "jobs") await loadJobs(state.jobOffset);
         if (selected === "roles") await loadRoles(state.roleOffset);
+        if (selected === "templates") await loadTemplates();
+        if (selected === "asset-types") await loadAssetTypes();
       }
 
       document.querySelectorAll(".tab").forEach((tab) => tab.onclick = async () => {
         document.querySelectorAll(".tab").forEach((item) => item.setAttribute("aria-selected", String(item === tab)));
         document.querySelectorAll(".panel").forEach((panel) => { panel.hidden = panel.id !== `panel-${tab.dataset.panel}`; });
-        try { if (tab.dataset.panel === "chunks") await loadChunks(); if (tab.dataset.panel === "jobs") await loadJobs(); if (tab.dataset.panel === "roles") await loadRoles(); } catch (error) { notify(error.message, "error"); }
+        try {
+          if (tab.dataset.panel === "assets") await loadAssets(state.assetOffset);
+          if (tab.dataset.panel === "chunks") await loadChunks();
+          if (tab.dataset.panel === "jobs") await loadJobs();
+          if (tab.dataset.panel === "roles") await loadRoles();
+          if (tab.dataset.panel === "templates") await loadTemplates();
+          if (tab.dataset.panel === "asset-types") await loadAssetTypes();
+        } catch (error) { notify(error.message, "error"); }
       });
 
       document.querySelectorAll("[data-close]").forEach((button) => button.onclick = () => $(button.dataset.close).close());
-      $("asset-add").onclick = () => openAssetDialog();
       $("chunk-add").onclick = () => state.versions.length ? openChunkDialog() : notify("먼저 원본 업로드로 자산 버전을 생성해 주세요.", "error");
       $("role-add").onclick = () => openRoleDialog();
+      $("template-add").onclick = () => openTemplateEditor();
+      $("template-dialog").addEventListener("cancel", (event) => {
+        if ($("template-save").disabled) event.preventDefault();
+      });
       $("asset-search").onclick = () => loadAssets().catch((error) => notify(error.message, "error"));
       $("chunk-search").onclick = () => loadChunks().catch((error) => notify(error.message, "error"));
       $("job-search").onclick = () => loadJobs().catch((error) => notify(error.message, "error"));
+      $("job-status").onchange = $("job-search").onclick;
+      setInterval(pollJobProgress, 5000);
+      document.addEventListener("visibilitychange", pollJobProgress);
       $("role-search").onclick = () => loadRoles().catch((error) => notify(error.message, "error"));
-      $("refresh-all").onclick = () => refreshCurrent().catch((error) => notify(error.message, "error"));
+      $("refresh-current").onclick = () => refreshCurrent().catch((error) => notify(error.message, "error"));
       $("asset-query").onkeydown = (event) => { if (event.key === "Enter") $("asset-search").click(); };
       $("chunk-query").onkeydown = (event) => { if (event.key === "Enter") $("chunk-search").click(); };
       $("role-query").onkeydown = (event) => { if (event.key === "Enter") $("role-search").click(); };
+
+      $("template-form").onsubmit = async (event) => {
+        event.preventDefault();
+        const save = $("template-save");
+        if (save.disabled) return;
+        const formError = $("template-form-error");
+        formError.hidden = true;
+        const name = $("template-name").value.trim();
+        const content = $("template-content").value.trim();
+        if (!name || !content) {
+          formError.textContent = "템플릿 이름과 내용을 입력해 주세요.";
+          formError.hidden = false;
+          return;
+        }
+        save.disabled = true;
+        $("template-cancel").disabled = true;
+        try {
+          const path = editingTemplateKey ? `/templates/${encodeURIComponent(editingTemplateKey)}` : "/templates";
+          await api(path, { method: editingTemplateKey ? "PUT" : "POST", body: JSON.stringify({ name, content }) }, INCIDENT_API);
+          $("template-dialog").close();
+          notify("템플릿을 저장했습니다.");
+          await loadTemplates().catch((error) => notify(error.message, "error"));
+        } catch (error) {
+          formError.textContent = error.message;
+          formError.hidden = false;
+        } finally {
+          save.disabled = false;
+          $("template-cancel").disabled = false;
+        }
+      };
+
+      $("asset-metadata-example").onclick = () => {
+        const field = $("form-asset-metadata");
+        try {
+          const metadata = parseJson(field.id);
+          field.value = JSON.stringify({
+            "관리번호": "OPS-2026-001",
+            "문서구분": "운영 매뉴얼",
+            ...metadata,
+          }, null, 2);
+        } catch (error) {
+          notify(error.message, "error");
+        }
+        field.focus();
+      };
 
       $("asset-form").onsubmit = async (event) => {
         event.preventDefault();
@@ -1009,7 +1372,7 @@
         } catch (error) { notify(error.message, "error"); }
       };
 
-      Promise.all([loadStats(), loadAssets(), loadVersions()]).catch((error) => notify(error.message, "error"));
+      Promise.all([loadStats(), loadAssetTypes().then(() => loadAssets()), loadVersions()]).catch((error) => notify(error.message, "error"));
     </script>
   </body>
 </html>

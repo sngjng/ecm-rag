@@ -17,6 +17,7 @@ from service.dependencies import authorize
 from service.document_diagram import build_summary_diagram
 from service.document_summary import summarize_document
 from service.llm import LlmGenerationError
+from service.markdown_viewer import add_markdown_previews, render_markdown
 from service.repositories.assets import get_version, get_version_registrations, list_version_markdown_chunks
 from service.repositories.knowledge_graph import fetch_subgraph
 from service.schemas import ChatRequest
@@ -38,6 +39,9 @@ def chat(request: ChatRequest):
     response = answer_documents(request)
     results = response["results"]
     _add_registrations(results)
+    add_markdown_previews(results)
+    if answer := response.get("answer"):
+        response["answer_html"] = render_markdown(answer)
     return response
 
 
@@ -64,15 +68,20 @@ def document_summary(asset_id: UUID, version_id: UUID):
     result = {key: version[key] for key in (
         "asset_id", "version_id", "title", "source_filename", "version_label", "asset_type",
     )}
+    result["parser_type"] = version.get("parser_type", version["asset_type"])
     result.update(content=chunks[0]["display_content"][:600], summary_chunk_count=len(chunks))
     _add_registrations([result])
+    add_markdown_previews([result])
 
     def events():
         try:
             yield json.dumps({"type": "progress", "stage": "starting"}) + "\n"
             for event in summarize_document(chunks):
                 if event["type"] == "summary":
-                    event.update(results=[result], generation_status="completed")
+                    event.update(
+                        results=[result], generation_status="completed",
+                        answer_html=render_markdown(event["answer"]),
+                    )
                     if settings.graph_rag.enabled:
                         try:
                             graph = fetch_subgraph(

@@ -25,6 +25,8 @@ MIGRATIONS = (
     ROOT / "sql" / "009_lightweight_graphrag.sql",
     ROOT / "sql" / "010_upload_audit_upper_department.sql",
     ROOT / "sql" / "011_upload_audit_quick_search_indexes.sql",
+    ROOT / "sql" / "012_named_incident_templates.sql",
+    ROOT / "sql" / "013_asset_types.sql",
 )
 
 

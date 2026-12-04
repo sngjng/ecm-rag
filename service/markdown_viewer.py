@@ -1,9 +1,7 @@
 """업로드 문서의 Markdown을 웹 뷰어용 안전한 HTML로 변환한다.
 
-업로드 파일에서 만들어진 Markdown은 신뢰할 수 없는 사용자 입력으로 취급한다. 먼저
-원문 HTML을 escape하여 ``<script>`` 같은 태그가 Markdown parser에 그대로 전달되지
-않게 하고, 변환 결과도 허용 태그·속성·URL scheme만 남긴다. 이중 방어를 적용하면
-검색 결과에서 문서를 열어도 저장형 XSS가 실행되지 않는다.
+업로드 문서와 모델 답변에 들어 있는 원문 HTML은 텍스트로 표시한다.
+Markdown 변환 결과에도 허용 태그·속성·URL scheme만 남긴다.
 """
 from __future__ import annotations
 
@@ -27,7 +25,10 @@ def _safe_link(value: str) -> str | None:
     cleaned = value.strip()
     if not cleaned:
         return None
-    scheme = urlsplit(cleaned).scheme.lower()
+    try:
+        scheme = urlsplit(cleaned).scheme.lower()
+    except ValueError:
+        return None
     if scheme not in {"", "http", "https", "mailto"}:
         return None
     return cleaned
@@ -55,6 +56,10 @@ class _Sanitizer(HTMLParser):
             # 새 창에서 열리는 외부 링크가 opener를 제어하지 못하게 한다.
             if href and urlsplit(href).scheme in {"http", "https"}:
                 safe_attrs.extend(['target="_blank"', 'rel="noopener noreferrer"'])
+        if tag == "ol":
+            start = dict(attrs).get("start") or ""
+            if start.isascii() and start.isdecimal() and len(start) <= 9:
+                safe_attrs.append(f'start="{start}"')
         suffix = f" {' '.join(safe_attrs)}" if safe_attrs else ""
         self.parts.append(f"<{tag}{suffix}>")
 
@@ -82,14 +87,22 @@ class _Sanitizer(HTMLParser):
 
 def render_markdown(markdown_text: str) -> str:
     """Markdown을 표·목록·코드 블록을 지원하는 안전한 HTML로 변환한다."""
-    # HTML 태그는 화면에서 문자 그대로 보이게 하고 실행 가능한 DOM으로 만들지 않는다.
-    escaped_markdown = escape(markdown_text, quote=False)
-    rendered = markdown.markdown(
-        escaped_markdown,
+    renderer = markdown.Markdown(
         extensions=["extra", "sane_lists"],
         output_format="html5",
     )
+    # HTML을 Markdown 원문에 그대로 통과시키는 규칙을 끈다. 코드 블록의 문자는
+    # Markdown이 한 번만 escape하므로 Java 제네릭이나 XML도 원래 모양대로 읽힌다.
+    renderer.preprocessors.deregister("html_block")
+    renderer.inlinePatterns.deregister("html")
     sanitizer = _Sanitizer()
-    sanitizer.feed(rendered)
+    sanitizer.feed(renderer.convert(markdown_text))
     sanitizer.close()
     return sanitizer.html()
+
+
+def add_markdown_previews(results: list[dict]) -> None:
+    """검색 카드에 표시할 본문 앞부분을 HTML로 제공한다."""
+    for result in results:
+        if content := result.get("content"):
+            result["content_html"] = render_markdown(content[:1500])

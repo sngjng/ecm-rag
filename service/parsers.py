@@ -10,6 +10,9 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
+from tempfile import NamedTemporaryFile
+from typing import Iterator, TextIO
+from zipfile import BadZipFile, ZipFile
 
 from service.config import get_settings
 
@@ -322,6 +325,90 @@ def parse_docx(path: Path) -> tuple[list[Item], dict]:
                                   parent_id=table_id,
                                   metadata={'row': row_number, 'heading': heading}))
     return items, {'paragraphs_and_table_rows': len(items)}
+
+
+def _xlsx_markdown_cell(value: str) -> str:
+    literal = re.sub(r"([\\`*_~\[\]|])", r"\\\1", value)
+    return literal.replace("\n", " ↵ ")
+
+
+def _xlsx_sheet_items(sheet, markdown: TextIO) -> Iterator[Item]:
+    # 저장된 시트 크기가 부정확해도 실제 XML에 기록된 행을 끝까지 읽는다.
+    sheet.reset_dimensions()
+    sheet_name = " ".join(sheet.title.splitlines())
+    heading = f"시트: {sheet_name}"
+    markdown.write(f"\n## {_xlsx_markdown_cell(heading)}\n\n| 셀 | 값 |\n| --- | --- |\n")
+    entries: list[str] = []
+    chunk_chars = 0
+    row_start = row_end = 0
+
+    def make_item() -> Item:
+        return Item(
+            kind="table",
+            text=f"{heading}\n" + "\n".join(entries),
+            identifier=sheet_name,
+            metadata={
+                "heading_path": [heading],
+                "sheet_name": sheet_name,
+                "row_start": row_start,
+                "row_end": row_end,
+            },
+        )
+
+    for row_number, cells in enumerate(sheet.iter_rows(), 1):
+        for cell in cells:
+            if cell.value is None:
+                continue
+            value = str(cell.value).replace("\r\n", "\n").replace("\r", "\n").strip()
+            if not value:
+                continue
+            coordinate = cell.coordinate
+            markdown.write(f"| {coordinate} | {_xlsx_markdown_cell(value)} |\n")
+            # 긴 단일 셀도 버리지 않고 좌표를 붙여 여러 검색 청크로 나눈다.
+            for start in range(0, len(value), 1400):
+                line = f"{coordinate}: {value[start:start + 1400]}"
+                if entries and chunk_chars + len(line) + 1 > 1600:
+                    yield make_item()
+                    entries.clear()
+                    chunk_chars = 0
+                if not entries:
+                    row_start = row_number
+                row_end = row_number
+                entries.append(line)
+                chunk_chars += len(line) + 1
+    if entries:
+        yield make_item()
+
+
+def parse_xlsx(path: Path, out: Path) -> tuple[list[Item], dict]:
+    """엑셀 시트의 저장된 셀 값을 읽어 좌표 기반 청크와 Markdown을 생성한다."""
+    from openpyxl import load_workbook
+
+    try:
+        with ZipFile(path) as archive:
+            unpacked_size = sum(entry.file_size for entry in archive.infolist())
+    except BadZipFile as exc:
+        raise ValueError("읽을 수 있는 XLSX 파일이 아닙니다") from exc
+    if unpacked_size > 200 * 1024 * 1024:
+        raise ValueError("XLSX 압축 해제 크기는 최대 200 MiB까지 지원합니다")
+
+    out.mkdir(parents=True, exist_ok=True)
+    workbook = load_workbook(path, read_only=True, data_only=True, keep_links=False)
+    items: list[Item] = []
+    temporary_path: Path | None = None
+    try:
+        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=out, delete=False) as markdown:
+            temporary_path = Path(markdown.name)
+            markdown.write(f"# {_xlsx_markdown_cell(path.stem)}\n")
+            for sheet in workbook.worksheets:
+                items.extend(_xlsx_sheet_items(sheet, markdown))
+        if items:
+            temporary_path.replace(out / "document.md")
+    finally:
+        workbook.close()
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+    return items, {"parser": "openpyxl", "sheets": len(workbook.worksheets), "chunks": len(items)}
 
 
 @lru_cache(maxsize=4)

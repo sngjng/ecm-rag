@@ -321,11 +321,12 @@ def _fetch_candidates(conn: Any, ranked: list[str]) -> dict[str, dict]:
                   c.page_start, c.page_end,
                   c.line_start, c.line_end, c.heading_path, c.parent_id,
                   c.previous_chunk_id, c.next_chunk_id, c.metadata,
-                  a.asset_id, a.asset_type, a.title, a.vendor, a.product, a.system_name,
+                  a.asset_id, a.asset_type, t.parser_type, a.title, a.vendor, a.product, a.system_name,
                   v.version_id, v.version_label, v.source_filename, v.lifecycle_status
            FROM chunks c JOIN assets a USING(asset_id)
            JOIN asset_versions v USING(version_id)
-           WHERE c.chunk_id = ANY(%s)""",
+           JOIN asset_types t ON t.code=a.asset_type
+           WHERE c.chunk_id = ANY(%s) AND a.deleted_at IS NULL""",
         (ranked,),
     ).fetchall()
     return {row["chunk_id"]: row for row in rows}
@@ -369,8 +370,9 @@ def _fetch_neighbor_content(
     if not neighbor_ids:
         return {}
     rows = conn.execute(
-        """SELECT chunk_id, display_content FROM chunks WHERE chunk_id=ANY(%s)
-           AND (%s::uuid IS NULL OR version_id=%s)""",
+        """SELECT c.chunk_id, c.display_content FROM chunks c JOIN assets a USING(asset_id)
+           WHERE c.chunk_id=ANY(%s) AND a.deleted_at IS NULL
+             AND (%s::uuid IS NULL OR c.version_id=%s)""",
         (list(neighbor_ids), document_version_id, document_version_id),
     ).fetchall()
     return {row["chunk_id"]: row["display_content"] for row in rows}
@@ -389,14 +391,18 @@ def search_by_uploader(request: UploadSearchRequest) -> dict[str, Any]:
         rows = conn.execute(
             """WITH matches AS (
                    SELECT DISTINCT ON (a.asset_id)
-                       a.asset_id, a.asset_type, a.title, a.vendor, a.product, a.system_name,
+                       a.asset_id, a.asset_type, t.label AS asset_type_label, t.parser_type,
+                       a.title, a.vendor, a.product, a.system_name,
                        v.version_id, v.version_label, v.source_filename, v.lifecycle_status,
                        u.created_at AS uploaded_at, u.employee_name AS uploader_name,
+                       u.department AS uploader_department, u.upper_department AS uploader_upper_department,
                        (u.created_at AT TIME ZONE 'Asia/Seoul')::date AS registered_date
                    FROM upload_audit u
                    JOIN asset_versions v ON v.version_id=u.version_id AND v.asset_id=u.asset_id
                    JOIN assets a ON a.asset_id=v.asset_id
+                   JOIN asset_types t ON t.code=a.asset_type
                    WHERE a.deleted_at IS NULL
+                     AND (%s::text IS NULL OR a.asset_type=%s)
                      AND (%s OR v.is_current)
                      AND (%s OR v.lifecycle_status='approved')
                      AND (lower(u.employee_id)=lower(%s)
@@ -423,6 +429,7 @@ def search_by_uploader(request: UploadSearchRequest) -> dict[str, Any]:
                ) preview ON true
                ORDER BY uploaded_at DESC, asset_id DESC""",
             (
+                request.asset_type, request.asset_type,
                 not retrieval.current_versions_only, not retrieval.approved_versions_only,
                 request.search_term, pattern, pattern, pattern,
                 request.registered_from, request.registered_from,

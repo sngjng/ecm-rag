@@ -16,7 +16,7 @@
 - 문서 처리: Docling 2.118.1, python-docx 1.2.0, python-pptx 1.0.2, EasyOCR 1.7.2
 - 임베딩: OpenAI 호환 BGE-M3 API
 - 답변 생성: OpenAI 호환 사내 LLM API
-- 인증: 기본 비활성, FastAPI → JPype `service/login.py` → 사내 EAI Java VO
+- 인증: 기본 비활성, FastAPI → `service/login_adapter.py` → 외부 `login.py`
 - DRM: Java DRM wrapper
 - 프로세스: FastAPI와 ingestion worker 분리
 - 저장소: PostgreSQL/pgvector 단일 저장소, ChromaDB 미사용
@@ -46,7 +46,8 @@ flowchart LR
     API -->|Hybrid 검색| DB
     API --> Embed
     API --> LLM[LLM :8000]
-    LoginPy[service/login.py] --> API
+    LoginPy[추후 배치 login.py] --> LoginAdapter[service/login_adapter.py]
+    LoginAdapter --> API
 ```
 
 핵심 원칙은 다음과 같습니다.
@@ -71,7 +72,7 @@ flowchart LR
 | ECM-RAG API/Worker | PostgreSQL | 5432/TCP | 메타데이터, queue, 청크, vector | 필수 |
 | ECM-RAG API/Worker | 임베딩 서버 | 8200/TCP | BGE-M3 embedding | 필수 |
 | ECM-RAG API | LLM 서버 | 8000/TCP | 검색 근거 기반 답변 | 채팅 사용 시 필수 |
-| ECM-RAG API | `service/login.py`의 사내 연동 대상 | 환경별 | 사내 계정 인증 | 인증 활성화 시 필수 |
+| ECM-RAG API | 외부 `login.py`의 사내 연동 대상 | 환경별 | 사내 계정 인증 | 인증 활성화 시 필수 |
 | ECM-RAG Worker | Java DRM wrapper | 로컬 프로세스 | 원본 복호화 | DRM 활성화 시 필수 |
 
 현재 알려진 모델 서버 예시는 다음과 같습니다.
@@ -393,9 +394,10 @@ set +a
 
 ## 9. `login.py` 사내 EAI 인증 연동
 
-기본 provider는 `python_module`입니다. [`service/login.py`](service/login.py)는 JPype로
-`OutboundProcess`, 요청 `ZZUL0001VO`, 응답 `ZZUL0002VO`를 호출합니다. 정상 응답을 받으면
-기존 `POST /api/v1/auth/login` endpoint가 PostgreSQL 세션과 HttpOnly 쿠키를 발급합니다.
+기본 운영 provider는 `python_module`입니다. EAI 구현 `login.py`는 추후 프로젝트에
+별도로 배치하며 [`service/login_adapter.py`](service/login_adapter.py)가 인증 활성 시
+`login_call()`을 지연 호출합니다. 정상 응답을 받으면 기존 `POST /api/v1/auth/login`
+endpoint가 PostgreSQL 세션과 HttpOnly 쿠키를 발급합니다.
 상세 계약은 [`LOGIN_INTEGRATION.md`](LOGIN_INTEGRATION.md)를 참고합니다.
 
 사내망과 Java 라이브러리가 없는 개발 PC에서는 `RAG_AUTH_ENABLED=false`를 유지합니다.
@@ -403,6 +405,7 @@ set +a
 
 ```dotenv
 RAG_AUTH_ENABLED=true
+RAG_AUTH_PYTHON_MODULE=login
 RAG_AUTH_JVM_PATH=/Product/jdk/open/jdk-21.0.11+10/lib/server/libjvm.so
 RAG_AUTH_JAVA_DIR=/Appl/chatllm/java
 RAG_AUTH_CLASSPATH=
@@ -1058,7 +1061,8 @@ psql "$RAG_DB_DSN" -c 'SELECT 1'
 ### 18.3 로그인 500/503
 
 - `RAG_PROFILE=rockylinux9`인지 확인
-- `service/login.py:authenticate_employee()`가 구현되었는지 확인
+- 프로젝트 루트 `login.py`와 `login_call()` 함수가 배치되었는지 확인
+- `RAG_AUTH_PYTHON_MODULE`이 실제 Python import 경로와 일치하는지 확인
 - 사내 인증 서버 주소·인증서·timeout과 응답 변환 확인
 - `provider=java_command`인 기존 환경만 `RAG_AUTH_COMMAND` 실행권한과 stdout JSON 확인
 - 15초 timeout 내 응답하는지 확인
@@ -1202,7 +1206,7 @@ pg_dump "$RAG_DB_DSN" --format=custom --schema=rag --file=/안전경로/pre-upda
 | 1 | `config/profiles/*.yaml` | 환경별 완결 정책과 외부 연동 환경변수 참조 |
 | 2 | `service/config.py` | 단일 profile 선택·환경변수 치환·검증 |
 | 3 | `service/api.py` | router와 정적 화면 조립 |
-| 3-1 | `service/login.py` | JPype JVM 초기화, EAI Java VO 로그인, 사원정보 매핑 |
+| 3-1 | `service/login_adapter.py` | 외부 `login.py` 지연 로딩, 응답 검증, 사원정보 매핑 |
 | 4 | `service/routes/ingestion.py` | 업로드 검증, 중복 후보, job 접수 |
 | 4-1 | `service/routes/admin.py` | 관리자 HTTP 상태·입력 검증·임베딩 재생성 |
 | 4-2 | `service/repositories/admin.py` | 관리자 자산·청크·작업 조회와 트랜잭션 SQL |

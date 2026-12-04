@@ -31,6 +31,16 @@ class MarkdownViewerTests(unittest.TestCase):
         self.assertIn('href="https://example.com/guide"', rendered)
         self.assertIn('rel="noopener noreferrer"', rendered)
 
+    def test_markdown_keeps_code_and_list_numbers_readable(self):
+        rendered = render_markdown(
+            "3. 먼저\n4. 다음\n\n```java\nList<String> names;\n```\n\n"
+            "[잘못된 주소](https://[example)"
+        )
+        self.assertIn('<ol start="3">', rendered)
+        self.assertIn('List&lt;String&gt; names;', rendered)
+        self.assertNotIn('List&amp;lt;', rendered)
+        self.assertNotIn('href=', rendered)
+
 
 if __name__ == "__main__":
     unittest.main()

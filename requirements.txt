@@ -7,6 +7,8 @@
 docling==2.118.1
 python-docx==1.2.0
 python-pptx==1.0.2
+openpyxl==3.1.5
+defusedxml==0.7.1
 easyocr==1.7.2
 rapidocr==3.9.2
 onnxruntime==1.25.0

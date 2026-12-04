@@ -1,4 +1,5 @@
-# 폐쇄망 통합 테스트용 완결 설정. 실제 DB·LLM·Embedding 값은 .env에서 주입한다.
+# 폐쇄망 통합 테스트용 완결 설정.
+# DB·LLM·Embedding 주소와 로컬 모델·도구 경로는 프로젝트 루트의 .env에서 주입한다.
 runtime:
   environment: test
   os: linux
@@ -87,14 +88,22 @@ solutions:
   easyocr_device: "${RAG_EASYOCR_DEVICE:-cpu}"
   easyocr_languages: [ko, en]
   docling:
-    artifacts_path: "${RAG_DOCLING_ARTIFACTS:-}"
-    require_local_artifacts: false
+    # 폐쇄망에서는 Docling과 EasyOCR 모델을 외부에서 내려받지 않는다.
+    # RAG_DOCLING_ARTIFACTS는 로컬에 반입한 모델 디렉터리로 반드시 설정한다.
+    artifacts_path: "${RAG_DOCLING_ARTIFACTS}"
+    require_local_artifacts: true
     table_mode: accurate
     do_cell_matching: true
   drm:
-    enabled: false
+    enabled: "${RAG_DRM_ENABLED:-false}"
     command: "${RAG_DRM_COMMAND:-}"
     timeout_seconds: 120
+    provider: "${RAG_DRM_PROVIDER:-command}"
+    fasoo_classpath: "${RAG_DRM_FASOO_CLASSPATH:-}"
+    fasoo_fsdinit_dir: "${RAG_DRM_FASOO_FSDINIT_DIR:-}"
+    fasoo_fsn_code: "${RAG_DRM_FASOO_FSN_CODE:-}"
+    jvm_path: "${RAG_DRM_JVM_PATH:-}"
+    native_library_path: "${RAG_DRM_NATIVE_LIBRARY_PATH:-}"
   jar_decompiler:
     backend: cfr
     java_command: "${RAG_JAVA_COMMAND:-java}"
@@ -111,7 +120,7 @@ ingestion:
     enabled: true
     max_candidates: 5
   allowed_extensions:
-    document: [.pdf, .pptx, .docx, .txt, .md]
+    document: [.pdf, .pptx, .xlsx, .docx, .txt, .md]
     incident: [.txt, .md]
     error_trace: [.log, .txt]
     source_code: [.py, .java, .jar, .sql, .js, .sh, .yml, .yaml]
@@ -142,7 +151,8 @@ incident_guidance:
   max_log_context_characters: "${RAG_INCIDENT_LOG_CONTEXT_CHARACTERS:-16000}"
 
 graph_rag:
-  enabled: "${RAG_GRAPH_RAG_ENABLED:-true}"
+  # 신규 폐쇄망 환경에서는 기본 검색·답변 검증 후 명시적으로 활성화한다.
+  enabled: "${RAG_GRAPH_RAG_ENABLED:-false}"
   extraction_provider: "${RAG_GRAPH_RAG_PROVIDER:-ollama_generate}"
   extraction_max_chunks: 20
   extraction_max_characters: 16000
@@ -158,6 +168,7 @@ security:
     # 폐쇄망 기능 시험에서는 test/test 계정을 사용한다. 실제 EAI 로그인은
     # rockylinux9 profile의 python_module provider에서 검증한다.
     provider: development_stub
+    python_module_name: "${RAG_AUTH_PYTHON_MODULE:-login}"
     java_command: "${RAG_AUTH_COMMAND:-}"
     jvm_path: "${RAG_AUTH_JVM_PATH:-}"
     java_base_dir: "${RAG_AUTH_JAVA_DIR:-}"
