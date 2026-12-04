@@ -327,7 +327,7 @@ psql "$RAG_DB_DSN" -v ON_ERROR_STOP=1 \
 ```
 
 `bin/start.sh`는 증분 migration `002_session_auth_audit.sql`부터
-`009_lightweight_graphrag.sql`까지 매번 안전하게 확인하지만, 신규 DB의
+`013_asset_types.sql`까지 적용하지만, 신규 DB의
 `001_pgvector.sql`은 자동 생성하지 않습니다.
 
 검증:
@@ -870,11 +870,12 @@ curl -sS --cookie /tmp/ecm-rag-cookie.txt \
 
 - 임시 모드 첫 화면/간편 업로드: `http://서버IP:8300/`
 - 간편 업로드 직접 경로: `http://서버IP:8300/spl_upload.html`
-- 상세 업로드: `http://서버IP:8300/upload.html`
+- 상세 업로드 직접 경로: `http://서버IP:8300/upload.html`
 - 로그인(인증 활성화 후): `http://서버IP:8300/login`
-- 검색/채팅: `http://서버IP:8300/search.html`
-- 장애 로그 해결 가이드: `http://서버IP:8300/incident_guide.html`
-- Markdown 문서 뷰어: 검색 결과의 `MD 보기`에서 새 화면으로 진입
+- 문서조회: `http://서버IP:8300/search.html`
+- 문서 관리(로그인한 업로더·관리자): `http://서버IP:8300/document_management.html`
+- 로그분석: `http://서버IP:8300/incident_guide.html`
+- Markdown 문서 뷰어: 검색 결과의 **MD 뷰어**에서 새 화면으로 진입
 - 데이터 관리(RDB·pgvector): `http://서버IP:8300/admin.html`
 - Swagger: 운영 profile에서는 비활성, local/test/unit-test profile에서 `/docs`
 
@@ -894,8 +895,8 @@ curl -sS --cookie /tmp/ecm-rag-cookie.txt \
 폐기됩니다. 임시 인증 비활성 모드는
 업로더로 동작하므로 관리자 화면/API에는 접근할 수 없습니다.
 
-장애 해결 화면은 인증 사용자에게 열리며, 상단 공용 답변 템플릿은 관리자만 수정할 수
-있습니다. 최대 1,000,000자의 로그에서 오류 코드·예외·호출 프레임을 선별한 뒤 내부
+로그분석 화면에서 인증 사용자는 템플릿을 선택할 수 있습니다. 등록·수정은 관리자 페이지의
+**템플릿 관리**에서 수행합니다. 최대 1,000,000자의 로그에서 오류 코드·예외·호출 프레임을 선별한 뒤 내부
 PostgreSQL/pgvector 검색 결과와 함께 LLM에 전달합니다. 내부 검색의 문서명·검색 순위·
 청크 원문은 브라우저와 `POST /api/v1/incident-guide/analyze` 응답에 노출하지 않습니다.
 템플릿은 `rag.response_templates`에 저장되고 수정 사번과 시각을 함께 기록합니다.
@@ -918,11 +919,16 @@ DB 직접 삭제는 감사 이력 보존 정책과 백업을 확정한 후 별�
    확인합니다.
 4. 같은 파일을 다시 올려 `동일한 파일 내용` 후보가 표시되는지 확인합니다.
 5. `search.html`에서 문서의 고유 문구로 질문합니다.
-6. 답변의 출처 카드를 눌러 원본 다운로드가 되는지 확인합니다.
+6. 검색 결과 카드의 **원문 다운로드**로 해당 버전의 원본을 받습니다. 결과가 여러 건이면
+   질문 입력창 위의 예시를 펼치고, 날짜·최신·인용 번호 조건으로 직전 결과만 검색하는지 확인합니다.
+   연도가 빠졌을 때는 연도 확인 안내가 나오고, 연도만 답해도 검색이 이어져야 합니다.
 7. `incident_guide.html`에 오류 코드와 스택트레이스가 있는 로그를 넣어 구조화 요약과
    해결 가이드가 생성되고 조회 청크가 화면에 노출되지 않는지 확인합니다.
-8. 관리자 계정에서만 답변 템플릿 저장 버튼이 보이고 수정되는지 확인합니다.
-9. 마지막으로 PDF/EasyOCR/GPU 부하 시험을 수행합니다.
+8. **로그분석 → 템플릿**에서 저장된 템플릿을 선택합니다. 등록·수정은 관리자 계정의
+   **데이터 관리 → 템플릿 관리**에서 확인합니다.
+9. 로그인한 업로더 또는 관리자로 **문서 관리**를 열고 **통합검색**에서 원본 파일명의 일부분을
+   검색합니다. 문서명·자산유형·등록일자의 양방향 정렬과 정렬 변경 후 첫 페이지 이동을 확인합니다.
+10. 마지막으로 PDF/EasyOCR/GPU 부하 시험을 수행합니다.
 
 대형 PDF는 CPU 환경에서 매우 오래 걸릴 수 있으므로 최초 점검은 작은 문서로 진행합니다.
 
@@ -1273,6 +1279,7 @@ web/search.html 또는 내부 업무 시스템
 | POST | `/api/v1/ingestion/uploads` | 조건부 | 원본 접수와 job 생성 |
 | GET | `/api/v1/ingestion/jobs/{id}` | 조건부 | 처리 상태 polling |
 | POST | `/api/v1/search` | 조건부 | 검색 결과만 반환 |
+| POST | `/api/v1/search/uploads` | 업로더·관리자 로그인 | 문서 관리 통합검색·등록 기간·정렬 |
 | POST | `/api/v1/chat` | 조건부 | 검색+LLM 답변 |
 | POST | `/api/v1/external/answer` | 없음 | 내부 시스템 검색+LLM 답변·스택트레이스 분석 |
 | GET | `/api/v1/assets/stats/counts` | 조건부 | 유형별 자산 수 |

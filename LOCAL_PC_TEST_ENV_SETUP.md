@@ -683,7 +683,9 @@ Windows 브라우저에서 다음 주소를 엽니다.
 - 상세 업로드: `http://localhost:8300/upload.html`
 - 로그인 화면: 인증을 활성화한 경우 `http://localhost:8300/login`
 - 문서 조회·질의응답: `http://localhost:8300/search.html`
-- 장애 로그 해결 가이드: `http://localhost:8300/incident_guide.html`
+- 문서 관리(로그인한 업로더·관리자): `http://localhost:8300/document_management.html`
+- 로그분석: `http://localhost:8300/incident_guide.html`
+- 데이터 관리(관리자): `http://localhost:8300/admin.html`
 - API 문서: `http://localhost:8300/docs`
 
 현재 기본값에서는 로그인하지 않습니다. `/api/v1/auth/me`는 임시 사용자 정보를
@@ -710,10 +712,15 @@ Windows 브라우저에서 다음 주소를 엽니다.
 queued → processing → completed
 ```
 
-장애 해결 화면과 템플릿 저장소는 `sql/007_incident_guide_template.sql`과
-`sql/008_incident_timestamp_template.sql`이 필요합니다.
+문서조회에서 고유 문구로 먼저 검색한 뒤 같은 대화에서 인용 번호나 등록일을 지정합니다.
+로그인한 업로더 또는 관리자는 문서 관리의 **통합검색**에서 원본 파일명으로 검색하고
+열 제목의 정렬을 확인할 수 있습니다. [화면별 상세 사용법](USER_GUIDE.md)
+
+로그분석과 템플릿 저장소는 `007_incident_guide_template.sql`,
+`008_incident_timestamp_template.sql`, `012_named_incident_templates.sql`을 사용합니다.
 `bin/start.sh` 또는 `python -m scripts.apply_migrations`가 기존 DB에 이를 자동 적용합니다.
-인증 사용자는 로그 분석을 실행할 수 있고 관리자만 상단 공용 템플릿을 수정할 수 있습니다.
+인증 사용자는 로그 분석을 실행하고 템플릿을 선택할 수 있습니다. 등록·수정은
+관리자 페이지의 **템플릿 관리**에서 수행합니다.
 분석에 사용한 PostgreSQL/pgvector 청크는 화면이나 API 응답에 표시되지 않습니다.
 
 검색 API 확인:

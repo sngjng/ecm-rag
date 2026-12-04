@@ -16,7 +16,7 @@ RAG는 보험약관 질의응답 같은 특정 업무를 위한 최종 목적이
 - 원본 문서, DRM 처리 결과, canonical artifact와 검색 청크의 계보(lineage) 보존
 - 문서 유형별 파싱·정규화·청킹을 통한 재사용 가능한 표준 데이터 생성
 - 문서 메타데이터, 버전, 처리 상태, 오류 및 재처리 이력을 PostgreSQL에서 관리
-- 일반 문서의 PDF·PPTX·DOCX·TXT·Markdown 업로드 및 검색 청크 변환
+- 일반 문서의 PDF·PPTX·XLSX·DOCX·TXT·Markdown 업로드 및 검색 청크 변환
 - PPTX 포함 이미지의 EasyOCR 텍스트 추출과 Profile별 CPU·GPU·자동 장치 선택
 - 키워드·식별자·벡터 기반 통합 검색으로 ECM 문서의 발견성과 활용성 향상
 - 대량 장애 로그에서 오류 코드·예외·호출 프레임을 추출하고 내부 지식 검색과 관리자
@@ -74,6 +74,7 @@ PostgreSQL queue ◀──── 별도 Python worker
 
 회사망 PC 최초 설치, 연동 설정, 기동·점검·백업·장애 대응 및 소스 디버깅 절차는
 [운영자 매뉴얼](OPERATIONS_MANUAL.md)을 기준 문서로 사용하세요.
+시스템 구성도와 기술 목록, 화면별 사용법은 [사용 가이드](USER_GUIDE.md)에서 확인할 수 있습니다.
 
 ## 설치
 
@@ -175,7 +176,7 @@ bin/stop.sh
   `ECM_RAG_API_BACKLOG`, `ECM_RAG_WORKER_PROCESSES`, `ECM_RAG_DB_POOL_MAX_SIZE`
 - `.env`가 있으면 시작 시 자동으로 읽습니다.
 - 시작 전에 `sql/002_session_auth_audit.sql`부터
-  `008_incident_timestamp_template.sql`까지 idempotent하게 자동 적용합니다.
+  `013_asset_types.sql`까지 반복 적용할 수 있는 증분 SQL을 자동 적용합니다.
 - 원본 파일은 `server.max_upload_mb` 설정에 따라 현재 1건당 최대 10MiB까지 허용합니다.
 
 ### 다중 사용자 부하 보호
@@ -214,21 +215,22 @@ curl http://127.0.0.1:8300/health/ready
 ```
 
 현재 임시 모드의 첫 화면 `/`은 간편 업로드이며 `/login`도 `/`로 이동합니다. 간편
-업로드는 `/spl_upload.html`, 상세 업로드는 `/upload.html`, 문서 질의응답은
-`/search.html`, 장애 로그 해결 가이드는 `/incident_guide.html`, 검색 문서의 Markdown
-열람은 `/md_view.html`, 운영 데이터 관리는 `/admin.html`에서 사용합니다. 업로드·검색 화면의
-데이터 관리 링크는 기본적으로 숨겨지고 `/api/v1/auth/me`의 `roles`에 `admin`이 있는
-사용자에게만 표시됩니다. 인증을 활성화하면
+업로드는 `/spl_upload.html`, 상세 업로드는 직접 주소 `/upload.html`, 문서 질의응답은
+`/search.html`, 문서 관리는 `/document_management.html`, 로그분석은
+`/incident_guide.html`, 검색 문서의 Markdown 열람은 `/md_view.html`,
+관리자 페이지는 `/admin.html`에서 사용합니다. 업무 메뉴는 공통 좌측 메뉴에 표시됩니다.
+데이터 관리 메뉴는 `/api/v1/auth/me` 응답에서 관리자 권한이 확인된 사용자에게 표시됩니다.
+인증을 활성화하면
 `/login`에서 로그인 후 간편 업로드로 이동합니다. 기존
 DB에는 `sql/002_session_auth_audit.sql`부터
-`sql/008_incident_timestamp_template.sql`까지 추가 적용해야 합니다.
+`sql/013_asset_types.sql`까지 추가 적용해야 합니다.
 
 인증을 활성화한 local/test/unit-test profile의 화면 확인 계정은 `test / test`입니다.
 운영 `rockylinux9` profile은 `python_module` provider가 프로젝트 루트 `login.py`의
 `login_call()`을 호출합니다.
 
-`admin.html`의 화면 제목은 **데이터 관리**이며, `assets` 메타데이터의
-생성·조회·수정·논리 삭제·복구, Version 조회,
+`admin.html`의 화면 제목은 **관리자 페이지**이며, 좌측 메뉴에서는 **데이터 관리**로 접근합니다.
+`assets` 메타데이터 조회·수정·논리 삭제·복구, 버전 조회, 자산유형과 답변 템플릿 관리,
 `chunks`의 생성·조회·수정·물리 삭제, 실패 작업 재시도를 지원합니다. 청크 본문을 등록하거나
 수정하면 임베딩 서버를 호출해 pgvector를 자동 생성하므로 사용자가 raw vector를 직접
 입력하지 않습니다. 자산 삭제는 `deleted_at`만 기록하므로 Version과 청크의 embedding은
@@ -264,7 +266,7 @@ curl -b session.cookie \
 검색은 식별자 exact/substring, PostgreSQL FTS, pgvector cosine 후보를 RRF로 합친 뒤
 `retrieval.max_vector_distance` 관련성 기준을 적용합니다. 기준을 통과한 문서가 없으면
 일반대화로 판단해 LLM을 호출하지 않고 문서 관련 질문만 지원한다는 안내를 반환합니다.
-YAML에서 활성화한 경우에만 로컬 reranker를 적용합니다. 최신·승인 버전 우선 정책도
+YAML에서 활성화한 경우 원격 또는 로컬 reranker를 적용합니다. 최신·승인 버전 우선 정책도
 YAML로 조정할 수 있습니다. `/api/v1/chat`은 이 검색 결과를 로컬 OpenAI 호환 LLM에
 전달해 출처 번호가 포함된 답변과 근거 검색 결과를 함께 반환합니다. LLM 장애 시에도
 검색 결과는 유지되며 `generation_status=unavailable`로 상태를 구분합니다.
@@ -283,13 +285,39 @@ export RAG_LLM_MODEL='운영-모델명'
 export RAG_LLM_API_KEY='필요한 경우에만 설정'
 ```
 
-검색 결과의 문서 카드를 클릭하면 해당 버전의 원본을 다운로드합니다. 인증 활성화 후에는
-세션 쿠키도 확인합니다.
+검색 결과는 같은 자산을 카드 한 건으로 묶습니다. 카드에서 추가 근거를 펼치면 기존 인용 번호와
+페이지·라인을 확인할 수 있고, **원문 다운로드**를 누르면 해당 버전의 원본이 내려받아집니다.
+인증 활성화 후에는 세션 쿠키도 확인합니다.
 서버는 DB 경로를 그대로 신뢰하지 않고 `paths.upload_root` 내부 파일인지 재검증합니다.
+
+### 문서조회 후속 질문
+
+일반 후속 질문은 직전 답변의 문서를 우선 후보로 사용합니다. **직전 결과에서 다시 찾는 질문 예시**를
+펼치면 등록일·최신 문서·인용 번호로 검색 범위를 제한하는 표현을 확인할 수 있습니다.
+
+| 질문 예시 | 적용 범위 |
+|---|---|
+| 2025년 이후 등록된 최신 문서만 | 직전 결과 중 2025년 1월 1일부터 등록된 문서의 최신 1건 |
+| 3월 15일 이후 등록된 문서만 | 해당 날짜부터 등록된 직전 결과. 대화에서 연도를 알 수 없으면 연도 확인 |
+| 가장 최신 문서만 | 직전 결과 중 등록일시가 가장 최근인 1건 |
+| [3]번 문서만 | 직전 결과의 인용 번호 [3]이 가리키는 문서 버전 |
+
+날짜는 한국 시간 기준입니다. 화면은 **이 질문으로 찾아봤어요** 아래에 적용 조건과 대상 문서를
+보여줍니다. 서버는 범위를 검색 전에 적용하고, 해당 문서가 없으면 조건에 맞는 결과가 없다고 안내합니다.
+좌측 대화 이력은 브라우저에 저장되며 마지막 대화 저장 시점부터 7일간 보관됩니다.
+
+### 문서 관리
+
+로그인한 업로더와 관리자는 **통합검색**에 팀명, 상위부서명, 사번, 이름 또는 파일명을 입력해
+등록 문서를 조회할 수 있습니다. 자산유형과 등록 기간은 선택 조건입니다. 문서명·자산유형·등록일자
+열 제목을 누르면 전체 조회 결과를 오름차순 또는 내림차순으로 정렬합니다. 기본은 등록일자 최신순입니다.
+
+그리드의 **삭제**는 자산을 논리 삭제하여 모든 버전을 문서 목록과 이후 RAG 검색에서 제외합니다.
+관리자는 **데이터 관리 → 문서자산 RDB → 삭제 포함**에서 해당 자산을 복구할 수 있습니다.
 
 ### 장애 로그 해결 가이드
 
-`/incident_guide.html`의 **로그분석 AI**는 인증 사용자가 최대 1,000,000자의 운영 로그와 자연어 질문을
+`/incident_guide.html`의 **로그분석**은 인증 사용자가 최대 1,000,000자의 운영 로그와 자연어 질문을
 입력하는 전용 화면입니다. 서버는 오류 의심 구간, 오류 코드, 예외 클래스, 최하위 원인과
 애플리케이션 호출 프레임을 선별하고 PostgreSQL FTS·pgvector·코드 심볼 검색 결과를
 LLM 문맥에 결합합니다. 조회된 문서명·검색 순위·청크 원문은 화면과 API 응답에 반환하지
@@ -324,11 +352,12 @@ curl -b session.cookie \
   http://127.0.0.1:8300/api/v1/incident-guide/analyze
 ```
 
-기존 DB는 `sql/007_incident_guide_template.sql`과
-`sql/008_incident_timestamp_template.sql`을 적용해야 합니다. `bin/start.sh`는 시작할 때
-해당 migration을 자동 확인합니다.
+기본 템플릿과 저장 템플릿 목록은 `007_incident_guide_template.sql`,
+`008_incident_timestamp_template.sql`, `012_named_incident_templates.sql`이 구성합니다.
+`bin/start.sh`가 이를 적용합니다. 사용자는 **템플릿** 팝업에서 선택하고 관리자는
+**데이터 관리 → 템플릿 관리**에서 등록·수정합니다.
 
-로그분석 AI가 정상적으로 가이드를 생성하면 해당 답변 카드 우측 하단의 `Word 다운로드`
+로그분석이 정상적으로 가이드를 생성하면 해당 답변 카드 우측 하단의 `Word 다운로드`
 버튼으로 화면의 가이드 결과를 그대로 `.docx`로 내려받을 수 있습니다. 별도의 통계표나
 차트를 추가하지 않으며 제목·목록·코드블록 등 답변 순서와 문구를 유지합니다. 별도
 라이브러리 추가 없이 운영 requirements의 `python-docx`를 사용합니다.

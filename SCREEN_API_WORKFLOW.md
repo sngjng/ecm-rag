@@ -7,7 +7,7 @@ PostgreSQL 테이블과 worker 처리로 연결되는지 설명합니다. 화면
 다음 파일을 함께 비교하기 위한 기준 문서입니다.
 
 - 화면: `web/login.html`, `web/spl_upload.html`, `web/upload.html`, `web/search.html`,
-  `web/incident_guide.html`, `web/admin.html`
+  `web/document_management.html`, `web/md_view.html`, `web/incident_guide.html`, `web/admin.html`
 - API 조립: `service/api.py`
 - 업로드/상태 API: `service/routes/ingestion.py`
 - 자산 API: `service/routes/assets.py`
@@ -19,10 +19,11 @@ PostgreSQL 테이블과 worker 처리로 연결되는지 설명합니다. 화면
 - DB repository: `service/repositories/assets.py`, `service/repositories/jobs.py`
 - 비동기 처리: `service/worker.py`
 - 검색 처리: `service/search.py`
-- 공통 답변/스택트레이스 분석: `service/answering.py`, `service/stacktrace.py`
+- 공통 답변/후속 검색 범위/스택트레이스 분석: `service/answering.py`,
+  `service/followup_scope.py`, `service/stacktrace.py`
 - DB 스키마: `sql/001_pgvector.sql`
 - 장애 해결 템플릿 migration: `sql/007_incident_guide_template.sql`,
-  `sql/008_incident_timestamp_template.sql`
+  `sql/008_incident_timestamp_template.sql`, `sql/012_named_incident_templates.sql`
 
 RAG는 ECM 문서를 자산화한 뒤 찾고 재사용하기 위한 검색 계층입니다. 화면의 주 업무는
 보험약관 질의응답이 아니라 ECM 자산의 원본, 버전, 메타데이터와 처리 이력을 등록하는
@@ -48,7 +49,7 @@ sequenceDiagram
 
     User->>UI: 사번·비밀번호 로그인
     UI->>API: POST /api/v1/auth/login
-    API->>API: service/login.py 인증 함수 호출
+    API->>API: login_adapter를 통해 사내 login_call 호출
     API->>DB: 사원정보 snapshot과 서버 세션 저장
     API-->>UI: HttpOnly 세션 쿠키
     UI->>UI: spl_upload.html로 이동
@@ -98,7 +99,7 @@ Mermaid 원문은 Markdown 안에서 직접 수정할 수 있습니다.
 ### 3.1 사내 로그인과 세션
 
 인증 활성화 후 로그인 화면은 사번과 비밀번호를 `POST /api/v1/auth/login`에 전달합니다.
-endpoint는 `service/login.py`에서 JPype로 사내 EAI Java VO를 호출합니다. 인증 성공 시
+endpoint는 `service/login_adapter.py`를 통해 배포 환경의 `login.py`에 있는 `login_call()`을 호출합니다. 인증 성공 시
 `emp_no`, `user_id`, 성명, 부서, 상위부서와 역할을 PostgreSQL 세션에 snapshot으로
 저장하고 브라우저에는 무작위 HttpOnly 쿠키만 발급합니다. 비밀번호와 원문 세션 토큰은
 DB에 저장하지 않습니다.
@@ -282,7 +283,7 @@ Cookie: ecm_rag_session={HttpOnly session}
 
 ### 5.1 관리자 화면의 RDB·pgvector 관리
 
-`/admin.html`의 **데이터 관리** 화면은 일반 자산 API와 별도의 `/api/v1/admin`
+`/admin.html`의 **관리자 페이지**는 좌측 **데이터 관리** 메뉴에서 열며 일반 자산 API와 별도의 `/api/v1/admin`
 router를 사용합니다. 세션의 `roles`에 `admin`이 있어야 하며, 임시 인증 모드의
 공통 사용자는 `uploader`이므로 관리자 화면과 API에 접근할 수 없습니다.
 
@@ -312,10 +313,8 @@ DELETE는 embedding이 포함된 `chunks` 행을 삭제하며 외래키 cascade�
 
 임시 모드의 첫 화면과 인증 활성화 후 로그인 성공 기본 화면은 모두
 `/spl_upload.html`입니다. 간편 화면은 자산유형·제목·원본파일만
-입력하고 제목은 선택한 파일명을 기본값으로 사용합니다. 상세 입력이 필요하면
-`/upload.html`을 사용합니다. 두 업로드 화면의 우측 처리 파이프라인 아래에서
-`search.html`로 이동할 수 있고, 검색 화면 상단의 문서 업로드 메뉴는
-`spl_upload.html`로 돌아갑니다.
+입력하고 제목은 선택한 파일명을 기본값으로 사용합니다. 상세 입력 화면은 직접 주소
+`/upload.html`에서 열 수 있습니다. 화면 이동에는 공통 좌측 메뉴를 사용합니다.
 
 검색 결과 카드에는 **원문 다운로드**와 **MD 뷰어**만 표시됩니다. MD 뷰어는
 `document` 자산에서만 활성화되며 소스코드·로그·장애자료에서는 비활성화됩니다.
@@ -359,10 +358,28 @@ flowchart LR
 
 `/api/v1/search`는 답변을 생성하지 않고 Asset/Version/파일명/페이지·라인/근거 청크와
 검색 점수를 반환합니다. `search.html`은 같은 검색기를 사용하는 `/api/v1/chat`을 호출해
-근거 기반 LLM 답변과 검색 결과를 함께 유지합니다. 결과 카드를 누르면 원본 다운로드
-endpoint를 호출하며 인증 활성화 후에는 세션도 검증합니다. 관련 근거가 없으면
+근거 기반 LLM 답변과 검색 결과를 함께 유지합니다. 우측 패널은 `asset_id`별로 카드를
+묶고 추가 근거의 인용 번호·위치를 펼쳐 보여줍니다. **원문 다운로드** 버튼은 해당 버전의
+다운로드 endpoint를 호출하며 인증 활성화 후에는 세션도 검증합니다. 관련 근거가 없으면
 `generation_status=out_of_scope`로
-문서 관련 질문만 지원한다는 안내를 반환하고 LLM은 호출하지 않습니다.
+문서 관련 질문만 지원한다는 안내를 반환하고 답변 생성 단계는 건너뜁니다.
+
+브라우저는 대화형 요청에 `conversational_search=true`와 직전 응답의
+`previous_results`를 전달합니다. 배열의 각 항목은 `citation_index`에서 옮긴
+`number`와 `version_id`로 구성됩니다. 날짜·최신·인용 번호를 지정한 후속 질문은
+`service/followup_scope.py`가 해석합니다. 서버는 PostgreSQL의 한국 시간 기준
+등록일과 등록일시를 확인하고, 해당 문서 버전 ID만 모든 RAG 검색 경로에 전달합니다.
+`search_scope`는 적용 조건과 대상 문서를 반환합니다. 연도가 빠지거나 번호가 직전 결과에
+없으면 `generation_status=clarification_required`를 반환하며 기존 결과 목록을 유지합니다.
+연도 확인 응답의 `pending_scope_query`는 다음 요청에 포함해 연도만 답해도 이어갈 수 있게 합니다.
+
+**문서 관리**의 `POST /api/v1/search/uploads`는 로그인한 업로더와 관리자만 호출할 수 있습니다.
+`search_term`은 팀명·상위부서명·사번·이름·원본 파일명을 통합 검색하고,
+`asset_type`, `registered_from`, `registered_to`는 선택 조건입니다.
+`sort_by`는 `title`, `asset_type`, `registered_date`를 지원하고 `sort_direction`은
+`asc` 또는 `desc`입니다. 기본값은 `registered_date`와 `desc`입니다.
+정렬을 바꾸면 첫 페이지부터 조회하고 이후 페이지에는 같은 정렬과 `next_cursor`를 사용합니다.
+그리드 삭제는 `DELETE /api/v1/assets/{asset_id}`로 자산을 논리 삭제합니다.
 
 내부 시스템은 세션/API 키 없이 다음 endpoint를 호출할 수 있습니다.
 
@@ -420,7 +437,7 @@ JSON 요청의 `include_chunks`는 응답에 검색 근거를 포함할지 결�
 | 상황 | HTTP/상태 | 화면/운영자 조치 |
 |---|---|---|
 | 인증 활성화 후 세션 누락·만료 | `401` | 로그인 화면으로 이동해 재인증 |
-| `login.py` 미구현·연동 실패 | `503` | `authenticate_employee()` 구현과 사내 연동 상태 확인 |
+| `login.py` 로드 실패 | `503` | 설정된 모듈 경로와 `login_call()` 구현 확인 |
 | 허용하지 않은 유형·확장자 | `422` | Asset 유형과 파일 확장자 확인 |
 | 빈 파일 | `422` | 원본 파일 확인 |
 | 용량 초과 | `413` | profile의 `max_upload_mb`와 파일 크기 확인 |

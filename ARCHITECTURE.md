@@ -1,6 +1,6 @@
 # 아키텍처
 
-최종 현행화: 2026-11-06
+2026-12-04 기준
 
 ## 경계
 
@@ -11,8 +11,8 @@ API는 대용량 파싱을 수행하지 않고 파일 저장과 DB 작업 등록
 
 기본값은 실제 사내망 검증 전의 임시 운영 모드로, 공통 `authorize` 의존성이 세션 대신
 설정된 임시 사용자 정보를 반환합니다. 따라서 문서 접수 시에도 임시 사번·성명·부서
-snapshot을 Version/Job과 원자적으로 감사 이력에 저장합니다. `service/login.py`에는
-JPype/EAI Java VO 인증이 구현되어 있으며, 사내 환경 설정 후 `RAG_AUTH_ENABLED=true`로
+snapshot을 Version/Job과 원자적으로 감사 이력에 저장합니다. `service/login_adapter.py`는
+별도 배치하는 사내 `login.py`의 인증 함수를 호출합니다. `RAG_AUTH_ENABLED=true`로
 전환하면 PostgreSQL 서버 세션과 HttpOnly 쿠키 검증을 같은 route에 적용합니다.
 
 임시 모드에서는 브라우저 API도 세션 없이 사용할 수 있습니다. 인증 활성화 후에는
@@ -28,12 +28,15 @@ JPype/EAI Java VO 인증이 구현되어 있으며, 사내 환경 설정 후 `RA
 /spl_upload.html        간편 단건 업로드(자산유형·제목·원본파일)
 /upload.html            상세 업로드(upload.html)
 /search.html            검색 근거 기반 대화·원문 다운로드
+/document_management.html  로그인한 업로더·관리자의 문서 목록 검색·정렬·삭제
+/md_view.html           원문에서 변환한 Markdown 미리보기
 /incident_guide.html    대량 장애 로그 분석·템플릿 기반 해결 가이드
 /admin.html             RDB 자산·pgvector 청크·처리 작업 관리
 
 /api/v1/assets          Asset CRUD·통계·버전·원문·관계
 /api/v1/ingestion       업로드 접수·작업 상태·재시도
 /api/v1/search          조건부 인증 검색 결과 API
+/api/v1/search/uploads  업로드 이력 기반 통합검색·기간 필터·정렬 API
 /api/v1/chat            조건부 인증 검색+LLM 답변 API
 /api/v1/incident-guide  인증 로그 분석·관리자 템플릿 관리 API
 /api/v1/admin/*         관리자 역할 기반 자산·청크 CRUD·작업 재시도·사용자 권한 관리
@@ -98,7 +101,7 @@ checksum을 기록합니다. 파서 산출물과 JAR 디컴파일 결과는 `pat
 신규 문서는 worker가 전체 청크 중 고르게 표본을 선택해 엔터티·관계를 JSON으로 추출합니다.
 엔터티 mention과 관계는 반드시 해당 원문 `chunk_id`를 근거로 저장하며, 추출 실패는 원문
 색인을 실패시키지 않고 작업 report에 `graph_status=unavailable`로 기록합니다. 조회 화면의
-구성도 역시 저장된 관계만 사용하므로 질문마다 LLM이 임의 구성도를 새로 만들지 않습니다.
+구성도는 저장된 관계 중 답변에서 방향과 관계 표현을 확인할 수 있는 것만 표시합니다.
 
 장애 해결 화면은 입력 로그의 오류 의심 구간을 최대 16,000자의 LLM 근거로 축약하고,
 구조화한 오류 코드·예외·애플리케이션 프레임을 검색 질의에 추가합니다. 검색 청크는 최종
@@ -107,8 +110,12 @@ checksum을 기록합니다. 파서 산출물과 JAR 디컴파일 결과는 `pat
 순서를 뒤집어 호출자→중간 메서드→오류 발생 메서드→예외 전파 흐름을 표시하고,
 RAG에서 일치한 Java/JAR 심볼 여부만 비민감 구조화 값으로 전달합니다.
 
-기본 검색은 `is_current=true`, `lifecycle_status=approved`를 적용하며 과거 분석 요청에서만
-`include_obsolete=true`로 완화합니다.
+기본 검색은 선택한 profile의 현재·승인 버전 정책을 따릅니다. 날짜·최신·인용 번호를
+지정한 대화형 후속 질문은 직전 결과의 버전만 검색합니다. PostgreSQL 등록 정보로 날짜를
+판별하고 승인 및 삭제 상태를 확인합니다.
+
+문서 관리는 업로드 감사 이력과 문서 버전을 결합하는 RDB 조회입니다. 팀명·상위부서명·사번·이름·
+파일명과 선택 조건을 적용한 뒤 문서명·자산유형·등록일자 순으로 정렬하고 커서로 페이지를 이동합니다.
 
 JAR는 CFR subprocess로 소스 형태를 복원하지만 대상 바이트코드를 실행하지 않습니다.
 복원된 `.java`와 직접 업로드한 `.java`는 같은 순수 Python 분석기를 사용해 심볼,
