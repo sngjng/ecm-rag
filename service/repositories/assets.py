@@ -9,18 +9,29 @@ import sys
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import date
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
 from psycopg import sql
+from psycopg.errors import LockNotAvailable
 from psycopg.types.json import Jsonb
 
 from service.db import connect, connection_lease
+from service.config import get_settings
 from service.schemas import AssetCreate, AssetUpdate, RelationCreate
 
 
 class InactiveAssetTypeError(ValueError):
     """신규 등록에 사용할 수 없는 자산 유형이다."""
+
+
+class SimilarUploadConflict(ValueError):
+    """삭제 대상으로 확인한 문서의 버전이 변경되었다."""
+
+
+class AssetTypeChangeError(ValueError):
+    """현재 문서를 선택한 유형으로 다시 분류할 수 없다."""
 
 
 @dataclass
@@ -172,7 +183,8 @@ def find_duplicate_candidates(
                      FROM asset_versions v
                     ORDER BY v.asset_id, v.is_current DESC, v.created_at DESC
                  )
-               SELECT a.asset_id, a.asset_type, a.title, a.system_name, a.service_name,
+               SELECT a.asset_id, a.asset_type, t.label AS asset_type_label,
+                      a.asset_type=i.asset_type AS same_asset_type, a.title, a.system_name, a.service_name,
                       a.owner_org, a.updated_at, v.version_id AS current_version_id,
                       v.version_label AS current_version_label,
                       v.source_filename, v.created_at AS version_created_at,
@@ -192,9 +204,9 @@ def find_duplicate_candidates(
                        lower(coalesce(a.service_name, ''))=lower(i.service_name)) AS same_service
                  FROM assets a
                  JOIN latest_version v USING (asset_id)
+                 JOIN asset_types t ON t.code=a.asset_type
                 CROSS JOIN input i
                 WHERE a.deleted_at IS NULL
-                  AND a.asset_type=i.asset_type
                   AND (
                     EXISTS (
                       SELECT 1 FROM asset_versions ev
@@ -211,6 +223,7 @@ def find_duplicate_candidates(
                            SELECT 1 FROM asset_versions ev
                             WHERE ev.asset_id=a.asset_id AND ev.sha256=i.sha256
                          ) DESC,
+                         (a.asset_type=i.asset_type) DESC,
                          (i.repository <> '' AND i.logical_path <> '' AND
                           lower(coalesce(v.repository, ''))=lower(i.repository) AND
                           lower(coalesce(v.logical_path, ''))=lower(i.logical_path)) DESC,
@@ -242,6 +255,52 @@ def find_duplicate_candidates(
             reasons.append("동일한 서비스")
         row["match_reasons"] = reasons
     return rows
+
+
+def find_similar_filenames(filename: str, limit: int) -> list[dict[str, Any]]:
+    """확장자와 구분자를 제외한 파일명으로 별도의 확인 후보를 조회한다."""
+    with connect() as conn:
+        return conn.execute(
+            r"""WITH input AS (
+                    SELECT regexp_replace(lower(regexp_replace(%s, '\.[^.]+$', '')),
+                                          '[^[:alnum:]가-힣]+', '', 'g') AS stem
+                ), filenames AS (
+                    SELECT a.asset_id, a.asset_type, t.label AS asset_type_label,
+                           a.title, a.system_name, a.service_name, a.owner_org,
+                           v.version_id AS current_version_id, v.version_label AS current_version_label,
+                           v.source_filename, v.created_at,
+                           regexp_replace(lower(regexp_replace(v.source_filename, '\.[^.]+$', '')),
+                                          '[^[:alnum:]가-힣]+', '', 'g') AS stem
+                    FROM assets a
+                    JOIN asset_types t ON t.code=a.asset_type
+                    JOIN LATERAL (
+                        SELECT version_id, version_label, source_filename, created_at
+                        FROM asset_versions WHERE asset_id=a.asset_id
+                        ORDER BY is_current DESC, created_at DESC, version_id DESC LIMIT 1
+                    ) v ON true
+                    WHERE a.deleted_at IS NULL
+                ), scores AS (
+                    SELECT f.*,
+                           (least(length(f.stem), length(i.stem)) >= 3
+                            AND (strpos(f.stem, i.stem) > 0 OR strpos(i.stem, f.stem) > 0)) AS contained,
+                           (length(f.stem) BETWEEN 2 AND 8 AND length(i.stem) BETWEEN 2 AND 8
+                            AND EXISTS (
+                                SELECT 1 FROM generate_series(1, length(i.stem) - 1) AS part(pos)
+                                WHERE substr(i.stem, part.pos, 2) ~ '^[가-힣]{2}$'
+                                  AND strpos(f.stem, substr(i.stem, part.pos, 2)) > 0
+                            )) AS shared_korean,
+                           similarity(f.stem, i.stem) AS score
+                    FROM filenames f CROSS JOIN input i
+                    WHERE length(f.stem) >= 2 AND length(i.stem) >= 2
+                )
+                SELECT asset_id, asset_type, asset_type_label, title, system_name, service_name, owner_org,
+                       current_version_id, current_version_label, source_filename,
+                       ARRAY['유사한 파일명'] AS match_reasons
+                FROM scores WHERE contained OR score >= 0.4 OR shared_korean
+                ORDER BY contained DESC, score DESC, created_at DESC, asset_id
+                LIMIT %s""",
+            (filename, limit),
+        ).fetchall()
 
 
 def find_exact_content_job(asset_type: str, sha256: str) -> dict[str, Any] | None:
@@ -280,13 +339,73 @@ def update_asset(asset_id: UUID | str, payload: AssetUpdate) -> dict[str, Any] |
         # 안전하게 조립한다. DTO가 허용한 필드만 changes에 들어온다.
         assignments.append(sql.SQL("{}=%s").format(sql.Identifier(name)))
         values.append(Jsonb(value) if name == "metadata" else value)
-    values.append(UUID(str(asset_id)))
+    asset_id = UUID(str(asset_id))
+    values.append(asset_id)
     statement = sql.SQL("UPDATE assets SET {}, updated_at=now() "
                         "WHERE asset_id=%s AND deleted_at IS NULL RETURNING *").format(
         sql.SQL(", ").join(assignments)
     )
-    with connect() as conn:
-        return conn.execute(statement, values).fetchone()
+    try:
+        with connect() as conn:
+            if "asset_type" in changes:
+                current = conn.execute(
+                    """SELECT a.asset_type, t.parser_type
+                       FROM assets a JOIN asset_types t ON t.code=a.asset_type
+                       WHERE a.asset_id=%s AND a.deleted_at IS NULL FOR NO KEY UPDATE OF a""",
+                    (asset_id,),
+                ).fetchone()
+                if not current:
+                    return None
+                if current["asset_type"] != changes["asset_type"]:
+                    _change_asset_type(conn, asset_id, current["parser_type"], changes["asset_type"])
+            return conn.execute(statement, values).fetchone()
+    except LockNotAvailable as exc:
+        raise AssetTypeChangeError("문서가 처리 중입니다. 처리 완료 후 자산유형을 변경해 주세요.") from exc
+
+
+def _change_asset_type(conn: Any, asset_id: UUID, current_parser: str, new_type: str) -> None:
+    selected = conn.execute(
+        "SELECT parser_type FROM asset_types WHERE code=%s AND archived_at IS NULL FOR SHARE",
+        (new_type,),
+    ).fetchone()
+    if not selected:
+        raise AssetTypeChangeError("사용할 수 없는 자산유형입니다.")
+    parser = selected["parser_type"]
+    if parser == current_parser:
+        return
+    settings = get_settings()
+    extensions = settings.ingestion.allowed_extensions.get(parser, ())
+    versions = conn.execute(
+        "SELECT version_id, source_filename FROM asset_versions WHERE asset_id=%s",
+        (asset_id,),
+    ).fetchall()
+    if any(Path(row["source_filename"]).suffix.lower() not in extensions for row in versions):
+        raise AssetTypeChangeError("기존 원본 중 선택한 자산유형에서 지원하지 않는 파일 형식이 있습니다.")
+    if not versions:
+        return
+    version_ids = [row["version_id"] for row in versions]
+    active_jobs = conn.execute(
+        "SELECT status FROM ingestion_jobs WHERE version_id=ANY(%s::uuid[]) FOR UPDATE NOWAIT",
+        (version_ids,),
+    ).fetchall()
+    if any(row["status"] in {"queued", "processing"} for row in active_jobs):
+        raise AssetTypeChangeError("문서가 처리 중입니다. 처리 완료 후 자산유형을 변경해 주세요.")
+    conn.execute(
+        """UPDATE asset_versions
+           SET indexed_at=NULL, metadata=metadata || '{"asset_reclassification_pending": true}'::jsonb,
+               repository=CASE WHEN %s = 'source_code' THEN COALESCE(NULLIF(repository, ''), source_filename)
+                               ELSE repository END
+           WHERE version_id=ANY(%s::uuid[])""",
+        (parser, version_ids),
+    )
+    conn.execute(
+        """INSERT INTO ingestion_jobs (job_id, version_id, max_attempts)
+           SELECT job_id, version_id, %s FROM unnest(%s::uuid[], %s::uuid[]) AS jobs(job_id, version_id)
+           ON CONFLICT (version_id) DO UPDATE SET
+               status='queued', attempts=0, worker_id=NULL, locked_at=NULL, heartbeat_at=NULL,
+               error_detail=NULL, completed_at=NULL, report='{}'::jsonb, updated_at=now()""",
+        (settings.worker.max_attempts, [uuid4() for _ in versions], version_ids),
+    )
 
 
 def soft_delete_asset(asset_id: UUID | str) -> bool:
@@ -296,19 +415,43 @@ def soft_delete_asset(asset_id: UUID | str) -> bool:
     이미 처리 완료된 청크와 버전은 감사·계보 보존을 위해 물리 삭제하지 않는다.
     """
     with connect() as conn:
-        row = conn.execute(
-            """UPDATE assets SET deleted_at=now(), updated_at=now()
-               WHERE asset_id=%s AND deleted_at IS NULL RETURNING asset_id""",
-            (UUID(str(asset_id)),),
-        ).fetchone()
-        if row:
-            conn.execute(
-                """UPDATE ingestion_jobs SET status='cancelled', completed_at=now(), updated_at=now()
-                   WHERE version_id IN (SELECT version_id FROM asset_versions WHERE asset_id=%s)
-                     AND status IN ('queued','processing')""",
-                (UUID(str(asset_id)),),
-            )
-        return row is not None
+        return bool(_soft_delete_assets(conn, [UUID(str(asset_id))]))
+
+
+def _soft_delete_assets(conn: Any, asset_ids: list[UUID]) -> int:
+    deleted = conn.execute(
+        """UPDATE assets SET deleted_at=now(), updated_at=now()
+           WHERE asset_id=ANY(%s::uuid[]) AND deleted_at IS NULL RETURNING asset_id""",
+        (asset_ids,),
+    ).fetchall()
+    if deleted:
+        conn.execute(
+            """UPDATE ingestion_jobs SET status='cancelled', completed_at=now(), updated_at=now()
+               WHERE version_id IN (SELECT version_id FROM asset_versions WHERE asset_id=ANY(%s::uuid[]))
+                 AND status IN ('queued','processing')""",
+            ([row["asset_id"] for row in deleted],),
+        )
+    return len(deleted)
+
+
+def _replace_similar_assets(conn: Any, expected: dict[UUID, UUID]) -> None:
+    asset_ids = list(expected)
+    locked = conn.execute(
+        """SELECT asset_id FROM assets WHERE asset_id=ANY(%s::uuid[]) AND deleted_at IS NULL
+           ORDER BY asset_id FOR UPDATE""",
+        (asset_ids,),
+    ).fetchall()
+    if len(locked) != len(expected):
+        raise SimilarUploadConflict("삭제 대상이 변경되었습니다. 유사 문서를 다시 확인해 주세요.")
+    versions = conn.execute(
+        """SELECT DISTINCT ON (asset_id) asset_id, version_id FROM asset_versions
+           WHERE asset_id=ANY(%s::uuid[])
+           ORDER BY asset_id, is_current DESC, created_at DESC, version_id DESC""",
+        (asset_ids,),
+    ).fetchall()
+    if {row["asset_id"]: row["version_id"] for row in versions} != expected:
+        raise SimilarUploadConflict("삭제 대상의 버전이 변경되었습니다. 유사 문서를 다시 확인해 주세요.")
+    _soft_delete_assets(conn, asset_ids)
 
 
 def create_version_and_job(
@@ -317,7 +460,7 @@ def create_version_and_job(
     effective_to: date | None, repository: str, branch: str, logical_path: str,
     max_attempts: int, audit_action: str, employee_id: str, employee_name: str,
     department: str, client_ip: str | None, user_agent: str | None,
-    upper_department: str = "",
+    upper_department: str = "", replace_versions: dict[UUID, UUID] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """새 Version과 ingestion job을 원자적으로 생성한다.
 
@@ -328,7 +471,7 @@ def create_version_and_job(
     with connect() as conn:
         target = conn.execute(
             """SELECT t.archived_at FROM assets a JOIN asset_types t ON t.code=a.asset_type
-               WHERE a.asset_id=%s AND a.deleted_at IS NULL FOR SHARE OF t""",
+               WHERE a.asset_id=%s AND a.deleted_at IS NULL FOR NO KEY UPDATE OF a FOR SHARE OF t""",
             (UUID(str(asset_id)),),
         ).fetchone()
         if not target:
@@ -368,6 +511,8 @@ def create_version_and_job(
                 client_ip, user_agent,
             ),
         )
+        if replace_versions:
+            _replace_similar_assets(conn, replace_versions)
     return version, job
 
 
@@ -400,7 +545,8 @@ def get_version_registrations(version_ids: list[UUID]) -> dict[UUID, dict[str, A
                       ORDER BY u.created_at, u.audit_id
                       LIMIT 1
                  ) upload ON true
-                WHERE v.version_id=ANY(%s) AND a.deleted_at IS NULL""",
+                WHERE v.version_id=ANY(%s) AND a.deleted_at IS NULL
+                  AND NOT (v.metadata @> '{"asset_reclassification_pending": true}'::jsonb)""",
             (version_ids,),
         ).fetchall()
     return {row["version_id"]: row for row in rows}

@@ -101,6 +101,7 @@ def _filters(
     require_approved = retrieval.approved_versions_only and not include_obsolete
     statement = """
       AND a.deleted_at IS NULL
+      AND NOT (v.metadata @> '{"asset_reclassification_pending": true}'::jsonb)
       AND (%s::text IS NULL OR a.asset_type=%s)
       AND (%s::text IS NULL OR a.system_name=%s)
       AND (%s::text IS NULL OR a.vendor=%s)
@@ -333,7 +334,8 @@ def _fetch_candidates(conn: Any, ranked: list[str]) -> dict[str, dict]:
            FROM chunks c JOIN assets a USING(asset_id)
            JOIN asset_versions v USING(version_id)
            JOIN asset_types t ON t.code=a.asset_type
-           WHERE c.chunk_id = ANY(%s) AND a.deleted_at IS NULL""",
+           WHERE c.chunk_id = ANY(%s) AND a.deleted_at IS NULL
+             AND NOT (v.metadata @> '{"asset_reclassification_pending": true}'::jsonb)""",
         (ranked,),
     ).fetchall()
     return {row["chunk_id"]: row for row in rows}
@@ -379,12 +381,42 @@ def _fetch_neighbor_content(
         return {}
     rows = conn.execute(
         """SELECT c.chunk_id, c.display_content FROM chunks c JOIN assets a USING(asset_id)
+           JOIN asset_versions v USING(version_id)
            WHERE c.chunk_id=ANY(%s) AND a.deleted_at IS NULL
+             AND NOT (v.metadata @> '{"asset_reclassification_pending": true}'::jsonb)
              AND (%s::uuid IS NULL OR c.version_id=%s)
              AND (%s::uuid[] IS NULL OR c.version_id=ANY(%s::uuid[]))""",
         (list(neighbor_ids), document_version_id, document_version_id, scoped_version_ids, scoped_version_ids),
     ).fetchall()
     return {row["chunk_id"]: row["display_content"] for row in rows}
+
+
+def list_question_sources() -> list[dict]:
+    """첫 화면의 추천 질문에 사용할 검색 가능한 문서만 조회한다."""
+    retrieval = get_settings().retrieval
+    with connect() as conn:
+        return conn.execute(
+            """SELECT a.title, a.system_name, t.parser_type, v.version_id, v.source_filename
+               FROM assets a
+               JOIN asset_types t ON t.code=a.asset_type
+               JOIN LATERAL (
+                   SELECT v.version_id, v.source_filename
+                   FROM asset_versions v
+                   WHERE v.asset_id=a.asset_id
+                     AND NOT (v.metadata @> '{"asset_reclassification_pending": true}'::jsonb)
+                     AND (%s OR v.is_current)
+                     AND (%s OR v.lifecycle_status='approved')
+                     AND EXISTS (
+                         SELECT 1 FROM chunks c WHERE c.asset_id=a.asset_id AND c.version_id=v.version_id
+                     )
+                   ORDER BY v.is_current DESC, v.created_at DESC, v.version_id DESC
+                   LIMIT 1
+               ) v ON true
+               WHERE a.deleted_at IS NULL
+               ORDER BY a.created_at DESC, a.asset_id
+               LIMIT 3""",
+            (not retrieval.current_versions_only, not retrieval.approved_versions_only),
+        ).fetchall()
 
 
 def search_by_uploader(request: UploadSearchRequest) -> dict[str, Any]:

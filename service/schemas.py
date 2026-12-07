@@ -60,6 +60,7 @@ class AssetCreate(BaseModel):
 
 
 class AssetUpdate(BaseModel):
+    asset_type: AssetType | None = None
     subtype: str | None = Field(default=None, min_length=1, max_length=100)
     title: str | None = Field(default=None, min_length=1, max_length=300)
     vendor: str | None = Field(default=None, max_length=200)
@@ -73,7 +74,7 @@ class AssetUpdate(BaseModel):
 
     @classmethod
     def _required_patch_fields(cls) -> tuple[str, ...]:
-        return ("subtype", "title", "security_level")
+        return ("asset_type", "subtype", "title", "security_level")
 
     def model_post_init(self, __context: Any, /) -> None:
         for name in self._required_patch_fields():
@@ -146,6 +147,17 @@ class ChatHistoryMessage(BaseModel):
 class PreviousSearchResult(BaseModel):
     number: int = Field(ge=1, le=200)
     version_id: UUID
+
+
+class FollowupQuestionSource(BaseModel):
+    title: str = Field(max_length=300)
+    excerpt: str = Field(default="", max_length=220)
+
+
+class FollowupQuestionsRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=500)
+    answer: str = Field(min_length=1, max_length=2800)
+    sources: list[FollowupQuestionSource] = Field(default_factory=list, max_length=4)
 
 
 class ChatRequest(SearchRequest):

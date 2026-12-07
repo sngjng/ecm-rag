@@ -1112,35 +1112,35 @@
         box-shadow: 0 16px 46px rgba(28, 39, 67, 0.13);
       }
 
-      .followup-examples {
-        margin: 3px 8px 0;
-        font-size: calc(12px * var(--reading-scale));
-        line-height: 1.5;
-      }
-
-      .followup-examples summary {
-        padding: 4px 3px;
-        color: var(--primary-strong);
-        font-weight: 700;
-        cursor: pointer;
-      }
-
-      .followup-examples__list {
+      .suggested-questions {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
-        gap: 10px 16px;
-        max-height: min(32dvh, 200px);
-        margin: 4px 0 2px;
-        padding: 10px 12px;
-        overflow-y: auto;
-        overscroll-behavior: contain;
-        border: 1px solid var(--line);
-        border-radius: 10px;
-        background: var(--surface-soft);
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+        gap: 6px;
+        margin: 3px 6px 6px;
       }
 
-      .followup-examples dt { font-weight: 700; }
-      .followup-examples dd { margin: 2px 0 0; color: var(--muted); }
+      .suggested-questions:empty { display: none; }
+
+      .suggested-questions button {
+        min-width: 0;
+        padding: 5px 9px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        color: var(--text);
+        background: var(--surface-soft);
+        font-size: calc(12px * var(--reading-scale));
+        line-height: 1.35;
+        text-align: left;
+        cursor: pointer;
+        overflow-wrap: anywhere;
+      }
+
+      .suggested-questions button:hover:not(:disabled) {
+        border-color: var(--primary);
+        background: var(--primary-soft);
+      }
+
+      .suggested-questions button:disabled { opacity: 0.65; cursor: default; }
 
       .prompt-input {
         min-height: 62px;
@@ -1842,27 +1842,7 @@
 
         <div class="workspace__composer">
           <form id="search-form" class="prompt-panel">
-            <details id="followup-examples" class="followup-examples" hidden>
-              <summary>직전 결과에서 다시 찾는 질문 예시</summary>
-              <dl class="followup-examples__list">
-                <div>
-                  <dt>“2025년 이후 등록된 최신 문서만”</dt>
-                  <dd>2025년 1월 1일부터 등록된 문서 중 가장 최근 1건을 사용합니다.</dd>
-                </div>
-                <div>
-                  <dt>“3월 15일 이후 등록된 문서만”</dt>
-                  <dd>해당 날짜부터 등록된 문서만 사용합니다. 대화에서 연도를 알 수 없으면 연도를 확인합니다.</dd>
-                </div>
-                <div>
-                  <dt>“가장 최신 문서만”</dt>
-                  <dd>직전 결과에서 등록일시가 가장 최근인 문서 1건을 사용합니다.</dd>
-                </div>
-                <div>
-                  <dt>“[3]번 문서만”</dt>
-                  <dd>직전 결과의 인용 번호 [3]이 가리키는 문서 버전만 사용합니다.</dd>
-                </div>
-              </dl>
-            </details>
+            <div id="suggested-questions" class="suggested-questions" role="group" aria-label="추천 질문"></div>
             <label class="assistive-status" for="query">문서 검색 질문</label>
             <textarea
               id="query"
@@ -1974,7 +1954,11 @@
       const chatHistoryEmpty = document.querySelector("#chat-history-empty");
       const chatHistoryStatus = document.querySelector("#chat-history-status");
       const composerNewChat = document.querySelector("#composer-new-chat");
-      const followupExamples = document.querySelector("#followup-examples");
+      const suggestedQuestions = document.querySelector("#suggested-questions");
+      let starterQuestions = [];
+      let suggestedDraft = null;
+      let followupRequest = null;
+      const generatedFollowups = new WeakMap();
       const fontSizeDialog = document.querySelector("#font-size-dialog");
       const fontSizeRange = document.querySelector("#font-size-range");
       const fontSizeValue = document.querySelector("#font-size-value");
@@ -2172,9 +2156,10 @@
       }
 
       function openChat(id, focus = true) {
+        followupRequest?.abort();
         const chat = savedChats.get(id);
         activeChat = chat ? { ...chat, id } : null;
-        followupExamples.open = false;
+        suggestedDraft = null;
         closeDiagramLightbox();
         conversation.replaceChildren(welcomeMessage.cloneNode(true));
         showError("");
@@ -2187,11 +2172,12 @@
           renderDocumentDiagram(turn.answerDiagram, lastAnswer);
         }
         if (chat) {
-          renderResults(Array.isArray(chat.results) ? chat.results : []);
+          renderResults(Array.isArray(chat.results) ? chat.results : [], Boolean(chat.turns.at(-1).pendingScopeQuery));
+          refreshFollowupQuestions();
           if (chat.turns.at(-1).status === "out_of_scope") resultsCount.textContent = "관련 문서 없음";
           lastAnswer.scrollIntoView({ block: "nearest" });
         } else {
-          followupExamples.hidden = true;
+          renderSuggestedQuestions();
           resultsContainer.replaceChildren(initialResults.cloneNode(true));
           resultsCount.textContent = "";
           resultsContainer.closest(".results-section").scrollTop = 0;
@@ -2228,7 +2214,7 @@
           (number) => number.toString(16).padStart(8, "0")).join("");
         const previous = savedChats.get(id);
         const resultKeys = ["asset_id", "asset_type", "parser_type", "version_id", "source_filename", "version_label",
-          "title", "uploader_name", "registered_date", "page_start", "page_end", "kind", "rrf_score",
+          "title", "system_name", "uploader_name", "registered_date", "page_start", "page_end", "kind", "rrf_score",
           "citation_index", "line_start", "line_end", "heading_path", "summary_chunk_count", "source_role", "uploaded_at", "content_html"];
         const chat = {
           updatedAt: Date.now(),
@@ -2371,6 +2357,7 @@
       function setLoading(isLoading) {
         searchButton.disabled = isLoading;
         composerNewChat.disabled = isLoading;
+        for (const button of suggestedQuestions.children) button.disabled = isLoading;
         chatHistoryList.querySelectorAll("button").forEach((button) => {
           button.disabled = isLoading;
         });
@@ -2512,7 +2499,7 @@
         intent.className = "answer-intent";
         if (question) {
           const prompt = document.createElement("p");
-          prompt.textContent = `이 질문으로 찾아봤어요: ${question}`;
+          prompt.textContent = `이렇게 이해했어요: ${question}`;
           intent.append(prompt);
         }
         if (Array.isArray(searchScope?.criteria)) {
@@ -2782,10 +2769,146 @@
         return Array.from(documents.values());
       }
 
-      function renderResults(results) {
-        followupExamples.hidden = !results.some((result) => Number.isInteger(result.citation_index) && result.version_id);
-        if (followupExamples.hidden) followupExamples.open = false;
+      function renderSuggestedQuestions(questions = starterQuestions) {
+        suggestedQuestions.replaceChildren(...questions.map((question) => {
+          const draft = typeof question === "string" ? { text: question } : question;
+          const button = document.createElement("button");
+          button.type = "button";
+          button.textContent = draft.text;
+          button.disabled = searchButton.disabled;
+          button.addEventListener("click", () => {
+            suggestedDraft = draft;
+            queryInput.value = draft.text;
+            resizeQueryInput();
+            queryInput.focus();
+          });
+          return button;
+        }));
+      }
+
+      function questionForSource(source) {
+        const prompts = {
+          document: "의 핵심 내용과 주요 절차를 정리해줘",
+          incident: "의 장애 원인과 조치 내용을 정리해줘",
+          error_trace: "에서 주요 오류와 발생 위치를 알려줘",
+          source_code: "의 주요 기능과 처리 흐름을 설명해줘",
+        };
+        return prompts[source.parser_type || source.asset_type] || "의 핵심 내용을 정리해줘";
+      }
+
+      function broadQuestion(source) {
+        const topics = {
+          document: "운영 절차와 주요 점검 항목",
+          incident: "장애 원인과 대응 절차",
+          error_trace: "주요 오류 유형과 대응 방법",
+          source_code: "주요 구성요소와 처리 흐름",
+        };
+        const topic = topics[source.parser_type || source.asset_type] || "업무 절차와 주의사항";
+        const system = source.system_name ? `「${source.system_name}」 관련 ` : "";
+        return `전체 등록 문서에서 ${system}${topic} 관련 자료를 찾아 공통점과 차이점을 정리해줘`;
+      }
+
+      async function loadQuestionSources() {
+        const response = await fetch("/api/v1/search/question-sources", { credentials: "same-origin" });
+        if (!response.ok) return;
+        const { items } = await response.json();
+        starterQuestions = items.slice(0, 2).map((source) => ({
+          text: `「${source.title || source.source_filename}」${questionForSource(source)}`,
+          versionId: source.version_id,
+        }));
+        if (items.length === 1) {
+          const source = items[0];
+          starterQuestions.push({
+            text: `「${source.title || source.source_filename}」에서 확인할 사항을 정리해줘`,
+            versionId: source.version_id,
+          });
+        }
+        if (items.length) starterQuestions.push(broadQuestion(items[0]));
+        if (!activeChat?.results?.length && !activeChat?.turns.at(-1)?.pendingScopeQuery) {
+          renderSuggestedQuestions();
+        }
+      }
+
+      function resultQuestions(documents, needsYear) {
+        if (needsYear) {
+          const thisYear = Number(new Intl.DateTimeFormat("en", { year: "numeric", timeZone: "Asia/Seoul" }).format());
+          const resultYears = documents.flat().map((source) => source.registered_date?.slice(0, 4))
+            .filter((year) => /^\d{4}$/.test(year)).sort().reverse();
+          return [...new Set([...resultYears, String(thisYear), String(thisYear - 1), String(thisYear - 2)])]
+            .slice(0, 3).map((year) => `${year}년`);
+        }
+        const sources = documents.map((chunks) => chunks.find(
+          (chunk) => Number.isInteger(chunk.citation_index) && chunk.version_id,
+        )).filter(Boolean);
+        if (!sources.length) return starterQuestions;
+
+        const [first, second] = sources;
+        const reference = `[${first.citation_index}]번 문서`;
+        if (!second) return [
+          `${reference}${questionForSource(first)}`,
+          `${reference}에서 확인할 항목을 알려줘`,
+          broadQuestion(first),
+        ];
+        return [
+          `${reference}${questionForSource(first)}`,
+          "검색 결과 중 가장 최신 문서만 바탕으로 알려줘",
+          broadQuestion(first),
+        ];
+      }
+
+      async function refreshFollowupQuestions() {
+        const turn = activeChat?.turns.at(-1);
+        const results = activeChat?.results || [];
+        if (turn?.status !== "completed" || !results.length) return;
+        if (generatedFollowups.has(turn)) {
+          renderSuggestedQuestions(generatedFollowups.get(turn));
+          return;
+        }
+
+        const sources = groupDocumentResults(results).slice(0, 4).map(([source]) => ({
+          title: (source.title || source.source_filename || "등록 문서").slice(0, 300),
+          excerpt: (source.content || "").slice(0, 220),
+        }));
+        const heading = Array.from(turn.answer.matchAll(/^#{2,4}\s+(.+)$/gm), (match) => match[1].trim())
+          .find((text) => !/^(답변|요약|결론|출처|참고|핵심 내용)$/.test(text));
+        const topic = (heading || sources[0].title).replace(/\[\d+\]|[*`#]/g, "").trim().slice(0, 60);
+        if (topic) {
+          renderSuggestedQuestions([
+            `「${topic}」와 관련해 답변에서 언급한 내용을 적용하려면 무엇을 확인해야 해?`,
+            `「${topic}」에 대한 예외 상황과 대응 방법을 자료에서 찾아줘`,
+            `전체 등록 문서에서 「${topic}」 관련 근거를 찾아 차이점을 정리해줘`,
+          ]);
+        }
+
+        const controller = new AbortController();
+        followupRequest = controller;
+        try {
+          const response = await fetch("/api/v1/chat/followup-questions", {
+            method: "POST", credentials: "same-origin", signal: controller.signal,
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              question: (turn.interpretedQuery || turn.query).slice(0, 500),
+              answer: turn.answer.slice(0, 2800),
+              sources,
+            }),
+          });
+          if (!response.ok || controller.signal.aborted) return;
+          const { questions } = await response.json();
+          if (controller.signal.aborted || activeChat?.turns.at(-1) !== turn) return;
+          if (Array.isArray(questions) && questions.length === 3 && questions.every((item) => typeof item === "string")) {
+            generatedFollowups.set(turn, questions);
+            renderSuggestedQuestions(questions);
+          }
+        } catch (error) {
+          if (!controller.signal.aborted) console.warn("후속 질문 추천을 불러오지 못했습니다.", error);
+        } finally {
+          if (followupRequest === controller) followupRequest = null;
+        }
+      }
+
+      function renderResults(results, needsYear = false) {
         const documentResults = groupDocumentResults(results);
+        renderSuggestedQuestions(resultQuestions(documentResults, needsYear));
         resultsContainer.replaceChildren();
         resultsCount.textContent = `${documentResults.length}개 문서`;
 
@@ -2962,8 +3085,9 @@
         return true;
       }
 
-      async function askDocuments(query) {
+      async function askDocuments(query, suggestedVersionId) {
         if (searchButton.disabled) return;
+        followupRequest?.abort();
         const requestedChatId = activeChat?.id;
         const history = (activeChat?.turns || []).filter((turn) => !["unavailable", "clarification_required"].includes(turn.status))
           .slice(-4).flatMap((turn) => [
@@ -2990,6 +3114,7 @@
               limit: 8,
               include_diagram: true,
               conversational_search: true,
+              document_version_id: suggestedVersionId,
               history,
               preferred_asset_ids: previousIds,
               previous_results: previousResults
@@ -3034,8 +3159,9 @@
           const assistantMessage = appendMessage("assistant", answer, payload.generation_status, true, details);
           const needsClarification = payload.generation_status === "clarification_required";
           const displayedResults = needsClarification ? previousResults : results;
-          const documentCount = renderResults(displayedResults);
+          const documentCount = renderResults(displayedResults, Boolean(payload.pending_scope_query));
           saveChatTurn(query, answer, payload.generation_status, displayedResults, preferredAssetIds, details);
+          if (payload.evidence_status === "sufficient") refreshFollowupQuestions();
           const hasDiagram = await renderDocumentDiagram(details.answerDiagram, assistantMessage);
           if (needsClarification) {
             liveStatus.textContent = answer;
@@ -3069,9 +3195,11 @@
         if (searchButton.disabled) return;
         const query = queryInput.value.trim();
         if (query.length >= 2) {
+          const suggestedVersionId = suggestedDraft?.text === query ? suggestedDraft.versionId : undefined;
+          suggestedDraft = null;
           queryInput.value = "";
           resizeQueryInput();
-          askDocuments(query);
+          askDocuments(query, suggestedVersionId);
         }
       });
 
@@ -3084,6 +3212,7 @@
         }
       });
 
+      loadQuestionSources().catch((error) => console.warn("추천 문서를 불러오지 못했습니다.", error));
       loadCurrentUser().catch(() => showError("사용자 정보를 확인하지 못했습니다. 새로고침 후 다시 시도해 주세요."));
       loadAssetCounts();
       queryInput.focus();

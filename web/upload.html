@@ -1760,6 +1760,15 @@
       const duplicateNotice = document.querySelector("#duplicate-notice");
       const confirmVersionButton = document.querySelector("#confirm-version");
       let duplicateCandidates = [];
+      let similarConfirmation = false;
+      const duplicateTitle = document.querySelector("#duplicate-title");
+      const duplicateDescription = duplicateDialog.querySelector(".duplicate-dialog__description");
+      const originalDuplicateDescription = duplicateDescription.textContent;
+      const createSeparateButton = document.querySelector("#create-separate");
+
+      function selectedReplacementVersions() {
+        return Array.from(candidateList.querySelectorAll('input[type="checkbox"]:checked'), (input) => input.value);
+      }
       let processingStartedAt = null;
       let processingTimer = null;
 
@@ -2091,15 +2100,37 @@
       }
 
       function updateDuplicateAction() {
+        if (similarConfirmation) {
+          const count = selectedReplacementVersions().length;
+          confirmVersionButton.disabled = count === 0;
+          duplicateNotice.textContent = count
+            ? `선택한 ${count}건은 새 문서 접수 시 논리 삭제되고 문서조회에서 제외됩니다.`
+            : "삭제할 문서만 체크하세요. 기존 문서를 유지하고 새 문서를 등록할 수도 있습니다.";
+          return;
+        }
         const candidate = selectedCandidate();
         const isExactContent = Boolean(candidate?.exact_content);
-        confirmVersionButton.disabled = !candidate || isExactContent;
+        const differentType = candidate?.same_asset_type === false;
+        confirmVersionButton.disabled = !candidate || isExactContent || differentType;
+        if (differentType) {
+          duplicateNotice.textContent = "자산유형이 다릅니다. 같은 유형으로 다시 선택하거나 별도 신규 문서로 등록하세요.";
+          return;
+        }
         duplicateNotice.textContent = isExactContent
           ? "파일 내용이 완전히 동일합니다. 중복 버전은 등록할 수 없으며, 필요한 경우에만 별도 신규 문서로 등록하세요."
           : "새 버전으로 등록하면 선택한 문서의 이력에 연결되고 현재 버전이 갱신됩니다.";
       }
 
-      function showDuplicateConfirmation(candidates) {
+      function showDuplicateConfirmation(candidates, similar = false) {
+        similarConfirmation = similar;
+        duplicateTitle.textContent = similar ? "유사 문서 확인" : "기존 문서 후보가 있습니다";
+        duplicateDescription.textContent = similar
+          ? "기 등록된 문서 중 유사하다고 판단되는 문서 리스트 입니다."
+          : originalDuplicateDescription;
+        candidateList.setAttribute("role", similar ? "group" : "radiogroup");
+        candidateList.setAttribute("aria-label", similar ? "삭제할 유사 문서 선택" : "기존 문서 후보");
+        createSeparateButton.textContent = similar ? "기존 문서 유지 후 등록" : "별도 신규 문서";
+        confirmVersionButton.textContent = similar ? "선택 문서 삭제 후 등록" : "새 버전으로 등록";
         duplicateCandidates = candidates;
         candidateList.replaceChildren();
 
@@ -2107,12 +2138,12 @@
           const label = document.createElement("label");
           label.className = "candidate";
 
-          const radio = document.createElement("input");
-          radio.type = "radio";
-          radio.name = "duplicate-candidate";
-          radio.value = candidate.asset_id;
-          radio.checked = index === 0;
-          radio.addEventListener("change", updateDuplicateAction);
+          const selection = document.createElement("input");
+          selection.type = similar ? "checkbox" : "radio";
+          selection.name = "duplicate-candidate";
+          selection.value = similar ? candidate.current_version_id : candidate.asset_id;
+          selection.checked = !similar && index === 0;
+          selection.addEventListener("change", updateDuplicateAction);
 
           const content = document.createElement("span");
           const title = document.createElement("span");
@@ -2123,6 +2154,7 @@
           meta.className = "candidate__meta";
           meta.textContent =
             [
+              candidate.asset_type_label && `자산유형: ${candidate.asset_type_label}`,
               candidate.system_name && `시스템: ${candidate.system_name}`,
               candidate.service_name && `서비스: ${candidate.service_name}`,
               candidate.current_version_label &&
@@ -2142,7 +2174,7 @@
           });
 
           content.append(title, meta, reasons);
-          label.append(radio, content);
+          label.append(selection, content);
           candidateList.append(label);
         });
 
@@ -2180,6 +2212,7 @@
       async function submitUpload(
         duplicateAction = "check",
         confirmedAssetId = "",
+        replaceVersionIds = [],
       ) {
         if (!uploadTypes.has(assetType.value) || !form.reportValidity()) return;
         if (!showSelectedFile(fileInput.files[0])) return;
@@ -2197,6 +2230,7 @@
 
         const body = new FormData(form);
         body.set("duplicate_action", duplicateAction);
+        for (const versionId of replaceVersionIds) body.append("replace_version_ids", versionId);
         if (confirmedAssetId) body.set("confirmed_asset_id", confirmedAssetId);
 
         try {
@@ -2211,12 +2245,12 @@
 
           if (
             response.status === 409 &&
-            result.code === "duplicate_confirmation_required"
+            ["duplicate_confirmation_required", "similar_filename_confirmation_required"].includes(result.code)
           ) {
             statusCard.classList.remove("is-visible");
             hideProcessingWindow();
             setPipelineState("uploading");
-            showDuplicateConfirmation(result.candidates || []);
+            showDuplicateConfirmation(result.candidates || [], result.code === "similar_filename_confirmation_required");
             return;
           }
           if (!response.ok)
@@ -2304,14 +2338,17 @@
           message.textContent =
             "등록을 취소했습니다. 입력 내용과 파일은 그대로 유지됩니다.";
         });
-      document
-        .querySelector("#create-separate")
-        .addEventListener("click", () => {
-          submitUpload("new_asset");
-        });
+      createSeparateButton.addEventListener("click", () => {
+        submitUpload(similarConfirmation ? "confirm_similar" : "new_asset");
+      });
       confirmVersionButton.addEventListener("click", () => {
+        if (similarConfirmation) {
+          const versions = selectedReplacementVersions();
+          if (versions.length) submitUpload("confirm_similar", "", versions);
+          return;
+        }
         const candidate = selectedCandidate();
-        if (candidate && !candidate.exact_content)
+        if (candidate && !candidate.exact_content && candidate.same_asset_type !== false)
           submitUpload("new_version", candidate.asset_id);
       });
       processingClose.addEventListener("click", hideProcessingWindow);

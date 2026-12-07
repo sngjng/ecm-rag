@@ -77,7 +77,17 @@
     .filename { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; }
     .row-links { display: flex; flex-wrap: wrap; gap: 5px 12px; }
     .row-links a { white-space: nowrap; }
-    .row-delete { min-height: 28px; padding: 3px 8px; color: var(--error); }
+    .row-edit { min-height: 28px; padding: 3px 8px; }
+    .asset-editor {
+      width: min(460px, calc(100% - 32px)); padding: 22px;
+      border: 1px solid var(--line); border-radius: 14px;
+      color: var(--text); background: var(--surface);
+    }
+    .asset-editor::backdrop { background: rgb(19 29 50 / 48%); }
+    .asset-editor fieldset { display: grid; gap: 12px; margin: 16px 0; padding: 0; border: 0; }
+    .asset-editor__actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+    .asset-editor__delete { margin-inline-end: auto; color: var(--error); }
+    .asset-editor__note { font-size: 12px; color: var(--muted); }
     .empty { padding: 32px 12px; text-align: center; color: var(--muted); }
     .error { margin-bottom: 12px; color: var(--error); }
     .pagination { justify-content: center; }
@@ -145,6 +155,22 @@
       </nav>
     </section>
   </main>
+  <dialog id="asset-editor" class="asset-editor" aria-labelledby="asset-editor-title">
+    <form id="asset-editor-form">
+      <h2 id="asset-editor-title">문서 정보 편집</h2>
+      <fieldset id="asset-editor-fields" disabled>
+        <label>문서명 <input name="title" maxlength="300" required /></label>
+        <label>자산유형 <select name="asset_type" required></select></label>
+        <p class="asset-editor__note">다른 방식으로 파싱하는 유형으로 바꾸면 원본을 다시 처리합니다.</p>
+      </fieldset>
+      <p id="asset-editor-message" class="error" role="status" hidden></p>
+      <div class="asset-editor__actions">
+        <button id="asset-editor-delete" class="asset-editor__delete" type="button" disabled>삭제</button>
+        <button id="asset-editor-close" type="button">취소</button>
+        <button id="asset-editor-save" class="primary" type="submit" disabled>저장</button>
+      </div>
+    </form>
+  </dialog>
   <script src="assets/workspace-navigation.js"></script>
   <script>
     const form = document.querySelector("#document-filters");
@@ -159,6 +185,16 @@
     const next = document.querySelector("#next-page");
     const pageNumber = document.querySelector("#page-number");
     const sortButtons = grid.querySelectorAll("[data-sort-by]");
+    const editor = document.querySelector("#asset-editor");
+    const editorForm = document.querySelector("#asset-editor-form");
+    const editorFields = document.querySelector("#asset-editor-fields");
+    const editorMessage = document.querySelector("#asset-editor-message");
+    const editorDelete = document.querySelector("#asset-editor-delete");
+    const editorClose = document.querySelector("#asset-editor-close");
+    const editorSave = document.querySelector("#asset-editor-save");
+    let availableAssetTypes = [];
+    let editing = null;
+    let saving = false;
     const typeLabels = { document: "일반 문서", incident: "장애 사례", error_trace: "오류 로그", source_code: "소스 코드" };
     let current = {
       filters: { sort_by: "registered_date", sort_direction: "desc" },
@@ -221,59 +257,121 @@
         viewer.setAttribute("aria-label", `${name.textContent} Markdown 보기`);
         links.append(viewer);
       }
-      const remove = document.createElement("button");
-      remove.type = "button";
-      remove.className = "row-delete";
-      remove.textContent = "삭제";
-      remove.setAttribute("aria-label", `${name.textContent} 삭제`);
-      remove.addEventListener("click", () => deleteDocument(asset, name.textContent, row));
-      row.insertCell().append(remove);
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.className = "row-edit";
+      edit.textContent = "편집";
+      edit.setAttribute("aria-label", `${name.textContent} 편집`);
+      edit.addEventListener("click", () => openAssetEditor(asset, row));
+      row.insertCell().append(edit);
       return row;
     }
 
-    async function deleteDocument(asset, title, row) {
-      if (submit.disabled || !confirm(`‘${title}’ 문서를 삭제할까요? 모든 버전이 문서 목록과 RAG 검색에서 제외됩니다.`)) return;
+    function showEditorMessage(message) {
+      editorMessage.textContent = message;
+      editorMessage.hidden = !message;
+    }
 
-      showError("");
-      const previousStatus = gridStatus.textContent;
-      gridStatus.textContent = "삭제 중…";
-      grid.setAttribute("aria-busy", "true");
-      submit.disabled = previous.disabled = next.disabled = true;
-      const deleteButtons = rows.querySelectorAll(".row-delete");
-      deleteButtons.forEach((button) => { button.disabled = true; });
-      let deleted = false;
-      try {
-        const response = await fetch(`/api/v1/assets/${asset}`, { method: "DELETE", credentials: "same-origin" });
-        if (response.status === 401) {
-          window.location.replace("/login");
-          return;
-        }
-        if (!response.ok) {
-          const error = await response.json().catch(() => null);
-          if (response.status !== 404 || error?.detail !== "asset을 찾을 수 없습니다") {
-            throw new Error(typeof error?.detail === "string" ? error.detail : "문서를 삭제하지 못했습니다.");
-          }
-        }
-        deleted = true;
-        row.remove();
-        gridStatus.textContent = "문서가 삭제되었습니다.";
-      } catch (err) {
-        gridStatus.textContent = previousStatus;
-        showError(err.message);
-      } finally {
-        grid.removeAttribute("aria-busy");
-        submit.disabled = false;
-        previous.disabled = current.cursors.length <= 1;
-        next.disabled = !current.nextCursor;
-        deleteButtons.forEach((button) => { button.disabled = false; });
+    function disableEditor(disabled) {
+      editorFields.disabled = editorDelete.disabled = editorSave.disabled = disabled;
+    }
+
+    async function requestAsset(asset, method = "GET", changes) {
+      const response = await fetch(`/api/v1/assets/${asset}`, {
+        method, credentials: "same-origin",
+        ...(changes ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(changes) } : {}),
+      });
+      if (response.status === 401) {
+        window.location.replace("/login");
+        return null;
       }
-      if (deleted) {
-        const cursors = !rows.children.length && current.cursors.length > 1
-          ? current.cursors.slice(0, -1) : current.cursors;
-        await loadPage(current.filters, cursors, "문서가 삭제되었습니다.");
-        submit.focus({ preventScroll: true });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok && !(method === "DELETE" && response.status === 404 && payload?.detail === "asset을 찾을 수 없습니다")) {
+        throw new Error(typeof payload?.detail === "string" ? payload.detail : "문서 정보를 처리하지 못했습니다.");
+      }
+      return payload || {};
+    }
+
+    async function openAssetEditor(asset, row) {
+      if (submit.disabled || editor.open) return;
+      const target = { asset, row };
+      editing = target;
+      editorForm.reset();
+      editorForm.elements.asset_type.replaceChildren();
+      disableEditor(true);
+      showEditorMessage("문서 정보를 불러오는 중…");
+      editor.showModal();
+      try {
+        const details = await requestAsset(asset);
+        if (!details || editing !== target || !editor.open) return;
+        target.details = details;
+        editorForm.elements.title.value = details.title;
+        const choices = availableAssetTypes.filter((item) => !item.archived || item.code === details.asset_type);
+        if (!choices.some((item) => item.code === details.asset_type)) {
+          choices.unshift({ code: details.asset_type, label: typeLabels[details.asset_type] || details.asset_type });
+        }
+        const select = editorForm.elements.asset_type;
+        select.replaceChildren(...choices.map((item) => new Option(item.label, item.code)));
+        select.value = details.asset_type;
+        showEditorMessage("");
+        disableEditor(false);
+        editorForm.elements.title.focus();
+      } catch (err) {
+        if (editing === target && editor.open) showEditorMessage(err.message);
       }
     }
+
+    async function applyAssetChange(method, changes) {
+      if (!editing?.details || saving) return;
+      saving = true;
+      editorClose.disabled = true;
+      disableEditor(true);
+      showEditorMessage(method === "DELETE" ? "삭제 중…" : "저장 중…");
+      try {
+        const response = await requestAsset(editing.asset, method, changes);
+        if (!response) return;
+        let cursors = current.cursors;
+        if (method === "DELETE") {
+          editing.row.remove();
+          if (!rows.children.length && cursors.length > 1) cursors = cursors.slice(0, -1);
+        } else {
+          cursors = [null];
+        }
+        editor.close();
+        await loadPage(current.filters, cursors, method === "DELETE" ? "문서가 삭제되었습니다." : "문서 정보를 저장했습니다.");
+        submit.focus({ preventScroll: true });
+      } catch (err) {
+        showEditorMessage(err.message);
+      } finally {
+        saving = false;
+        editorClose.disabled = false;
+        disableEditor(false);
+      }
+    }
+
+    editorClose.addEventListener("click", () => editor.close());
+    editor.addEventListener("cancel", (event) => { if (saving) event.preventDefault(); });
+    editorDelete.addEventListener("click", () => {
+      if (editing?.details && confirm(`‘${editing.details.title}’ 문서를 삭제할까요? 모든 버전이 문서 목록과 RAG 검색에서 제외됩니다.`)) {
+        applyAssetChange("DELETE");
+      }
+    });
+    editorForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (!editing?.details) return;
+      const title = editorForm.elements.title.value.trim();
+      if (!title) {
+        showEditorMessage("문서명을 입력해 주세요.");
+        editorForm.elements.title.focus();
+        return;
+      }
+      const changes = {};
+      const assetType = editorForm.elements.asset_type.value;
+      if (title !== editing.details.title) changes.title = title;
+      if (assetType !== editing.details.asset_type) changes.asset_type = assetType;
+      if (Object.keys(changes).length) applyAssetChange("PATCH", changes);
+      else editor.close();
+    });
 
     async function loadPage(filters, cursors, notice = "") {
       if (submit.disabled) return;
@@ -353,6 +451,7 @@
       }
       if (!response.ok) throw new Error("자산유형 목록을 불러오지 못했습니다.");
       const { items } = await response.json();
+      availableAssetTypes = items;
       for (const item of items) {
         form.elements.asset_type.add(new Option(item.archived ? `${item.label} (삭제)` : item.label, item.code));
       }

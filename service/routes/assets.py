@@ -29,6 +29,8 @@ def _require_document_version(asset_id: UUID, version_id: UUID) -> dict:
         raise HTTPException(404, "문서 버전을 찾을 수 없습니다")
     if version.get("parser_type", version["asset_type"]) != "document":
         raise HTTPException(400, "Markdown은 문서 자산만 지원합니다")
+    if (version.get("metadata") or {}).get("asset_reclassification_pending"):
+        raise HTTPException(409, "자산유형 변경에 따른 재처리가 진행 중입니다")
     return version
 
 
@@ -95,7 +97,10 @@ def get_asset(asset_id: UUID):
 @router.patch("/{asset_id}", dependencies=[Depends(authorize_uploader)])
 def update_asset(asset_id: UUID, payload: AssetUpdate):
     """전달된 필드만 변경하는 PATCH endpoint다."""
-    result = assets.update_asset(asset_id, payload)
+    try:
+        result = assets.update_asset(asset_id, payload)
+    except assets.AssetTypeChangeError as exc:
+        raise HTTPException(409, str(exc)) from exc
     if not result:
         raise HTTPException(404, "asset을 찾을 수 없습니다")
     return result

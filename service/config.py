@@ -238,9 +238,8 @@ class WorkerSettings(SettingsModel):
 class DuplicateDetectionSettings(SettingsModel):
     """기존 문서 후보 판별 정책.
 
-    판별 결과는 자동 병합에 사용하지 않고 사용자 확인 후보로만 제공한다. 서로 다른
-    모듈명이 비슷하다는 이유로 후보가 되는 오탐을 막기 위해 유사도 임계값은 사용하지
-    않으며, YAML에서는 기능 활성화 여부와 최대 후보 수만 관리한다.
+    기존 버전 후보는 정확히 일치하는 조건을 사용한다. 일치 후보가 없을 때만 별도의
+    파일명 유사 후보를 보여주며, 두 목록 모두 사용자 확인 없이 병합하거나 삭제하지 않는다.
     """
 
     enabled: bool = True

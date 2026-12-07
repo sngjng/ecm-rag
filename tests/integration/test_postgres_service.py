@@ -237,6 +237,94 @@ def test_upload_requires_confirmation_before_adding_existing_asset_version(clien
     assert history.json()["items"][0]["employee_name"] == "임시 사용자"
 
 
+@pytest.mark.parametrize(
+    ("asset_type", "original_name", "new_name", "replace_existing"),
+    [
+        ("document", "회의록.txt", "회의록_1207.txt", True),
+        ("document", "회의록.txt", "new회의록.txt", False),
+        ("document", "회의록.txt", "회의록_v2.txt", True),
+        ("document", "회의록.txt", "주간회의.txt", False),
+        ("document", "ReleaseNotes.txt", "new_release-notes.txt", True),
+        ("source_code", "builder.jar", "builder-api.jar", True),
+        ("source_code", "OrderService.java", "OrderServiceV2.java", False),
+    ],
+)
+def test_similar_filename_upload_requires_explicit_choice(
+    client, auth_headers, asset_type, original_name, new_name, replace_existing,
+):
+    endpoint = "/api/v1/ingestion/uploads"
+    data = {"asset_type": asset_type, "repository": "test-project"}
+    original = client.post(
+        endpoint, headers=auth_headers, data=data,
+        files={"file": (original_name, b"original", "application/octet-stream")},
+    )
+    assert original.status_code == 202, original.text
+    old = original.json()
+    original_url = f"/api/v1/assets/{old['asset_id']}"
+    updated = {"file": (new_name, b"updated", "application/octet-stream")}
+
+    confirmation = client.post(endpoint, headers=auth_headers, data=data, files=updated)
+    assert confirmation.status_code == 409, confirmation.text
+    assert confirmation.json()["code"] == "similar_filename_confirmation_required"
+    assert [candidate["current_version_id"] for candidate in confirmation.json()["candidates"]] == [old["version_id"]]
+    assert client.get(original_url, headers=auth_headers).status_code == 200
+
+    choice = {**data, "duplicate_action": "confirm_similar"}
+    if replace_existing:
+        choice["replace_version_ids"] = old["version_id"]
+    accepted = client.post(endpoint, headers=auth_headers, data=choice, files=updated)
+    assert accepted.status_code == 202, accepted.text
+    assert accepted.json()["asset_id"] != old["asset_id"]
+    assert client.get(original_url, headers=auth_headers).status_code == (404 if replace_existing else 200)
+
+
+def test_upload_compares_across_asset_types_and_edit_requeues_original(client, auth_headers):
+    from service.db import connect
+
+    endpoint = "/api/v1/ingestion/uploads"
+    first = client.post(
+        endpoint, headers=auth_headers, data={"asset_type": "document"},
+        files={"file": ("meeting.txt", b"original", "text/plain")},
+    )
+    assert first.status_code == 202, first.text
+    original = first.json()
+    asset_url = f"/api/v1/assets/{original['asset_id']}"
+    exact = client.post(
+        endpoint, headers=auth_headers, data={"asset_type": "incident"},
+        files={"file": ("meeting.txt", b"original", "text/plain")},
+    )
+    assert exact.status_code == 409
+    candidate = exact.json()["candidates"][0]
+    assert candidate["asset_id"] == original["asset_id"]
+    assert candidate["same_asset_type"] is False
+    assert candidate["exact_content"] is True
+
+    similar = client.post(
+        endpoint, headers=auth_headers, data={"asset_type": "incident"},
+        files={"file": ("new_meeting.txt", b"updated", "text/plain")},
+    )
+    assert similar.status_code == 409
+    assert similar.json()["code"] == "similar_filename_confirmation_required"
+    assert similar.json()["candidates"][0]["asset_type"] == "document"
+
+    change = {"asset_type": "incident", "title": "회의록 정리"}
+    assert client.patch(asset_url, headers=auth_headers, json=change).status_code == 409
+    with connect() as connection:
+        connection.execute("UPDATE ingestion_jobs SET status='completed' WHERE job_id=%s", (original["job_id"],))
+    revised = client.patch(asset_url, headers=auth_headers, json=change)
+    assert revised.status_code == 200, revised.text
+    assert revised.json()["title"] == change["title"]
+    assert revised.json()["asset_type"] == change["asset_type"]
+    with connect() as connection:
+        work = connection.execute(
+            """SELECT j.status, v.metadata FROM ingestion_jobs j JOIN asset_versions v USING(version_id)
+               WHERE j.job_id=%s""",
+            (original["job_id"],),
+        ).fetchone()
+    assert work["status"] == "queued"
+    assert work["metadata"]["asset_reclassification_pending"] is True
+
+
 def test_admin_assets_hide_failed_uploads_and_keep_their_jobs():
     from uuid import uuid4
 

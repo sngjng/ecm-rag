@@ -54,6 +54,7 @@ async def upload(
     lifecycle_status: str = Form(""), is_current: bool = Form(True),
     repository: str = Form(""), branch: str = Form(""), logical_path: str = Form(""),
     duplicate_action: str = Form("check"), confirmed_asset_id: str = Form(""),
+    replace_version_ids: list[UUID] | None = Form(None),
     use_uploader_department: bool = Form(False),
     current_user: dict = Depends(authorize_uploader),
 ):
@@ -73,10 +74,12 @@ async def upload(
             headers={"Retry-After": str(max(1, int(settings.worker.poll_seconds)))},
         )
     lifecycle_status = lifecycle_status or settings.ingestion.default_lifecycle_status
-    if duplicate_action not in {"check", "new_asset", "new_version"}:
+    if duplicate_action not in {"check", "new_asset", "new_version", "confirm_similar"}:
         raise HTTPException(422, "duplicate_action이 올바르지 않습니다")
     if duplicate_action == "new_version" and not confirmed_asset_id:
         raise HTTPException(422, "새 버전 등록에는 confirmed_asset_id가 필요합니다")
+    if (replace_version_ids and duplicate_action != "confirm_similar") or (asset_id and duplicate_action == "confirm_similar"):
+        raise HTTPException(422, "유사 문서 신규 등록에서만 삭제 대상을 지정할 수 있습니다")
 
     # 자산 유형별 허용 확장자는 YAML에서 관리한다. 브라우저 accept 속성은 편의 기능일
     # 뿐이므로 서버에서 반드시 다시 검증한다.
@@ -196,7 +199,7 @@ async def upload(
                 limit=duplicate_settings.max_candidates,
             )
 
-        if duplicate_action == "check" and candidates:
+        if duplicate_action in {"check", "confirm_similar"} and candidates:
             cleanup_upload()
             return JSONResponse(
                 status_code=status.HTTP_409_CONFLICT,
@@ -208,6 +211,28 @@ async def upload(
                 }),
             )
 
+        replace_versions = {}
+        if not asset_id and not candidates and duplicate_action in {"check", "confirm_similar"}:
+            similar = assets.find_similar_filenames(
+                name, duplicate_settings.max_candidates,
+            ) if duplicate_settings.enabled else []
+            if duplicate_action == "check" and similar:
+                cleanup_upload()
+                return JSONResponse(
+                    status_code=status.HTTP_409_CONFLICT,
+                    content=jsonable_encoder({
+                        "status": "confirmation_required",
+                        "code": "similar_filename_confirmation_required",
+                        "message": "기 등록된 문서 중 유사하다고 판단되는 문서 리스트 입니다.",
+                        "candidates": similar,
+                    }),
+                )
+            requested = set(replace_version_ids or [])
+            available = {item["current_version_id"]: item["asset_id"] for item in similar}
+            if not requested.issubset(available):
+                raise HTTPException(409, "삭제 대상이 변경되었습니다. 유사 문서를 다시 확인해 주세요.")
+            replace_versions = {available[version_id]: version_id for version_id in requested}
+
         # 새 버전 선택은 직전 후보 목록 안의 Asset에만 허용한다. 확인 화면을 우회해
         # 임의 Asset UUID에 버전을 연결하는 요청을 차단한다.
         selected_asset_id = confirmed_asset_id if duplicate_action == "new_version" else asset_id
@@ -216,6 +241,8 @@ async def upload(
             selected = candidate_by_id.get(confirmed_asset_id)
             if not selected:
                 raise HTTPException(409, "확인한 기존 문서 후보를 다시 찾을 수 없습니다")
+            if selected["asset_type"] != asset_type:
+                raise HTTPException(409, "같은 자산유형의 문서만 새 버전으로 등록할 수 있습니다")
             if selected["exact_content"]:
                 raise HTTPException(409, "선택한 기존 문서에 동일한 파일 내용이 이미 등록되어 있습니다")
 
@@ -262,10 +289,11 @@ async def upload(
             upper_department=current_user.get("upper_department") or "",
             client_ip=normalize_client_ip(request.client.host if request.client else None),
             user_agent=request.headers.get("user-agent", "")[:500] or None,
+            **({"replace_versions": replace_versions} if replace_versions else {}),
         )
         return {"asset_id": resolved_asset_id, "version_id": version["version_id"],
                 "job_id": job["job_id"], "status": job["status"], "size": size}
-    except assets.InactiveAssetTypeError as exc:
+    except (assets.InactiveAssetTypeError, assets.SimilarUploadConflict) as exc:
         cleanup_upload()
         raise HTTPException(409, str(exc)) from exc
     except UniqueViolation as exc:

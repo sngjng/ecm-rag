@@ -4,10 +4,15 @@ from service.dependencies import authorize, authorize_document_management
 from service.markdown_viewer import add_markdown_previews
 from service.repositories import asset_types
 from service.schemas import SearchRequest, UploadSearchRequest
-from service.search import search, search_by_uploader
+from service.search import list_question_sources, search, search_by_uploader
 
 
 router = APIRouter(prefix="/search", tags=["search"], dependencies=[Depends(authorize)])
+
+
+@router.get("/question-sources")
+def question_sources():
+    return {"items": list_question_sources()}
 
 
 @router.post("/uploads", dependencies=[Depends(authorize_document_management)])

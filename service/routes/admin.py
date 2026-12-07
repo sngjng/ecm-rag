@@ -112,7 +112,10 @@ def create_admin_asset(payload: AssetCreate):
 @router.patch("/assets/{asset_id}")
 def update_admin_asset(asset_id: UUID, payload: AssetUpdate):
     """활성 자산의 전달된 메타데이터 필드만 수정한다."""
-    result = assets.update_asset(asset_id, payload)
+    try:
+        result = assets.update_asset(asset_id, payload)
+    except assets.AssetTypeChangeError as exc:
+        raise HTTPException(409, str(exc)) from exc
     if not result:
         raise HTTPException(404, "활성 자산을 찾을 수 없습니다")
     return result
