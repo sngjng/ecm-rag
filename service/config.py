@@ -216,6 +216,7 @@ class JarDecompilerSettings(SettingsModel):
 
 class SolutionSettings(SettingsModel):
     document_parser: Literal["docling"] = "docling"
+    legacy_office_command: str = "soffice"
     ocr: Literal["easyocr", "rapidocr", "disabled"] = "easyocr"
     easyocr_device: Literal["auto", "cpu", "gpu"] = "cpu"
     easyocr_languages: list[str] = Field(

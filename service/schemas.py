@@ -106,6 +106,42 @@ class SearchRequest(BaseModel):
     limit: int | None = Field(default=None, ge=1, le=200)
 
 
+class VersionComparisonRequest(BaseModel):
+    before_version_id: UUID
+    after_version_id: UUID
+
+
+class DocumentLookupCursor(BaseModel):
+    registered_at: AwareDatetime
+    version_id: UUID
+
+
+class DocumentLookupRequest(BaseModel):
+    query: str = Field(default="", max_length=500)
+    asset_type: AssetType | None = None
+    registered_from: date | None = None
+    registered_to: date | None = None
+    cursor: DocumentLookupCursor | None = None
+
+    @property
+    def clues(self) -> list[str]:
+        return list(dict.fromkeys(clue for part in self.query.split("|") if (clue := part.strip())))
+
+    @model_validator(mode="after")
+    def validate_lookup(self) -> DocumentLookupRequest:
+        self.query = self.query.strip()
+        clues = self.clues
+        if self.query and (not clues or any(len(clue) < 2 for clue in clues)):
+            raise ValueError("검색 단서를 각각 두 글자 이상 입력해 주세요")
+        if sum(bool(part.strip()) for part in self.query.split("|")) > 4:
+            raise ValueError("검색 단서는 최대 4개까지 입력할 수 있습니다. 입력 내용을 다시 확인해 주세요")
+        if self.query and self.cursor:
+            raise ValueError("등록일 기준 목록에서만 다음 페이지를 조회할 수 있습니다")
+        if self.registered_from and self.registered_to and self.registered_from > self.registered_to:
+            raise ValueError("등록 시작일은 종료일보다 늦을 수 없습니다")
+        return self
+
+
 class UploadSearchCursor(BaseModel):
     uploaded_at: AwareDatetime
     asset_id: UUID
@@ -113,20 +149,36 @@ class UploadSearchCursor(BaseModel):
 
 
 class UploadSearchRequest(BaseModel):
-    search_term: str = Field(min_length=1, max_length=200)
+    search_term: str = Field(min_length=1, max_length=500)
     asset_type: AssetType | None = None
     registered_from: date | None = None
     registered_to: date | None = None
+    include_content: bool = False
     sort_by: Literal["title", "asset_type", "registered_date"] = "registered_date"
     sort_direction: Literal["asc", "desc"] = "desc"
     limit: int = Field(default=30, ge=1, le=200)
     cursor: UploadSearchCursor | None = None
 
+    @property
+    def search_terms(self) -> list[str]:
+        return list(dict.fromkeys(term for part in self.search_term.split("|") if (term := part.strip())))
+
+    @property
+    def literal_alternatives(self) -> bool:
+        return "|" in self.search_term
+
     @model_validator(mode="after")
     def require_search_filter(self) -> UploadSearchRequest:
         self.search_term = self.search_term.strip()
-        if not self.search_term:
+        terms = self.search_terms
+        if not terms:
             raise ValueError("통합검색에 검색어를 입력해 주세요")
+        if sum(bool(part.strip()) for part in self.search_term.split("|")) > 4:
+            raise ValueError("통합검색은 검색어를 최대 4개까지 입력할 수 있습니다. 입력 내용을 다시 확인해 주세요")
+        if any(len(term) > 200 for term in terms):
+            raise ValueError("통합검색은 검색어당 200자까지 입력할 수 있습니다")
+        if self.include_content and not self.literal_alternatives and any(len(term) < 2 for term in terms):
+            raise ValueError("본문 검색 단서를 각각 두 글자 이상 입력해 주세요")
         if self.cursor and self.sort_by != "registered_date" and self.cursor.sort_value is None:
             raise ValueError("현재 정렬 기준의 페이지 정보가 필요합니다")
         if (
@@ -158,6 +210,18 @@ class FollowupQuestionsRequest(BaseModel):
     question: str = Field(min_length=1, max_length=500)
     answer: str = Field(min_length=1, max_length=2800)
     sources: list[FollowupQuestionSource] = Field(default_factory=list, max_length=4)
+    document_version_id: UUID | None = None
+    preferred_asset_ids: list[UUID] = Field(default_factory=list, max_length=5)
+
+
+class QuestionCandidate(BaseModel):
+    text: Annotated[str, StringConstraints(min_length=2, max_length=500, strip_whitespace=True)]
+    document_version_id: UUID | None = None
+    search_hint: Annotated[str, StringConstraints(min_length=2, max_length=300, strip_whitespace=True)] | None = None
+
+
+class QuestionVerificationRequest(BaseModel):
+    candidates: list[QuestionCandidate] = Field(max_length=3)
 
 
 class ChatRequest(SearchRequest):
@@ -174,6 +238,7 @@ class ChatRequest(SearchRequest):
     # 문서 조회 화면에서만 true로 요청한다. 관계형 내용이 아니면 diagram은 null이다.
     include_diagram: bool = False
     conversational_search: bool = False
+    suggested_search_query: Annotated[str, StringConstraints(min_length=2, max_length=500, strip_whitespace=True)] | None = None
 
 
 class ExternalAnswerRequest(ChatRequest):
@@ -200,6 +265,24 @@ class IncidentGuideRequest(BaseModel):
         if not self.log_text and not self.question:
             raise ValueError("장애 로그 또는 질문을 입력해 주세요")
         return self
+
+
+class IncidentSourceAnnotation(BaseModel):
+    line: int = Field(ge=1, le=6000)
+    comment: str = Field(min_length=1, max_length=200)
+    kind: Literal["flow", "review"] = "review"
+
+
+class IncidentSourceEvidence(BaseModel):
+    file_name: str = Field(default="", max_length=300)
+    path: str = Field(default="", max_length=500)
+    symbol: str = Field(default="", max_length=300)
+    line_start: int | None = Field(default=None, ge=1)
+    line_end: int | None = Field(default=None, ge=1)
+    code: str = Field(min_length=1, max_length=6000)
+    decompiled: bool = False
+    truncated: bool = False
+    annotations: list[IncidentSourceAnnotation] = Field(default_factory=list, max_length=4)
 
 
 class IncidentReportRequest(BaseModel):

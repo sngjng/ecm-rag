@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import service.incident_guidance as guidance_module
 from service.incident_guidance import (
+    _add_stack_annotation_fallbacks,
     _coerce_answer_to_template,
     _missing_template_headings,
     generate_incident_guide,
@@ -95,6 +96,7 @@ def test_generate_incident_guide_uses_hidden_search_evidence(monkeypatch):
         "kind": "text",
     }
     monkeypatch.setattr(guidance_module, "search", lambda *args, **kwargs: [search_result])
+    monkeypatch.setattr(guidance_module, "search_stack_sources", lambda *args, **kwargs: [])
     monkeypatch.setattr(
         guidance_module,
         "get_settings",
@@ -134,6 +136,75 @@ def test_generate_incident_guide_uses_hidden_search_evidence(monkeypatch):
     assert method_nodes[-1]["label"] == "오류 발생 메서드"
     assert method_nodes[-1]["rag_matched"] is True
     assert response["diagram"]["nodes"][-1]["label"] == "예외 전파"
+
+
+def test_exact_stack_sources_precede_long_logs_and_duplicate_hybrid_results(monkeypatch):
+    captured = {}
+    exact = {
+        "chunk_id": "exact", "title": "PaymentRepository", "content": "void load() {}",
+        "identifier": "load", "metadata": {"class_name": "PaymentRepository"},
+        "kind": "decompiled_code_symbol",
+    }
+    related = {"chunk_id": "related", "title": "DB 장애 처리", "content": "권한을 확인한다."}
+
+    def lookup(frames, *, limit):
+        assert limit == 2
+        assert frames[0]["class_name"] == "com.company.payment.PaymentRepository"
+        assert frames[0]["method_name"] == "load"
+        return [exact]
+
+    def generate(query, results, history, *, system_prompt, **options):
+        if options.get("require_full_context"):
+            return ('{"annotations":[{"source":1,"line":9,"comment":"없는 줄"},'
+                    '{"source":1,"line":1,"kind":"flow","comment":"조회 작업을 시작합니다."},'
+                    '{"source":1,"line":1,"kind":"review","comment":"조회 조건을 확인하세요."}]}')
+        captured["evidence"] = results
+        return "# 조치\n등록된 코드를 확인했습니다."
+
+    monkeypatch.setattr(guidance_module, "get_settings", _settings)
+    monkeypatch.setattr(guidance_module, "search_stack_sources", lookup)
+    monkeypatch.setattr(guidance_module, "search", lambda *args, **kwargs: [exact, related])
+    monkeypatch.setattr(guidance_module, "generate_answer", generate)
+    request = IncidentGuideRequest(log_text=SAMPLE_LOG + "\nERROR " + "x" * 4000, limit=2)
+    response = generate_incident_guide(request, "# 조치")
+    code, log, reference = captured["evidence"]
+    assert code["chunk_id"] == "exact" and code["context_weight"] > log["context_weight"]
+    assert log["title"] == "사용자 입력 장애 로그"
+    assert reference == related
+    assert "등록된 코드를 확인했습니다." in response["answer"]
+    assert "void load()" not in response["answer"]
+    assert response["source_evidence"][0]["code"] == "void load() {}"
+    assert response["source_evidence"][0]["decompiled"] is True
+    assert response["source_evidence"][0]["annotations"] == [
+        {"line": 1, "kind": "flow", "comment": "조회 작업을 시작합니다."},
+        {"line": 1, "kind": "review", "comment": "조회 조건을 확인하세요."},
+    ]
+
+
+def test_stack_source_fallback_marks_buffer_read_when_model_annotations_are_empty():
+    source = {
+        "symbol": "getIoBubberToString", "annotations": [],
+        "code": "void getIoBubberToString() {\n    // buffer.get(oldValue);\n    buffer.get(bytes);\n}",
+    }
+    analysis = {
+        "application_frames": [{"method_name": "getIoBubberToString"}],
+        "exception_classes": ["java.nio.BufferUnderflowException"],
+    }
+    _add_stack_annotation_fallbacks([source], analysis)
+    assert source["annotations"][0]["line"] == 3
+    assert "remaining()" in source["annotations"][0]["comment"]
+    assert "// buffer.get(oldValue);" in source["code"]
+
+
+def test_stack_source_fallback_explains_the_verified_call_between_methods():
+    source = {"symbol": "messageReceived", "annotations": [],
+              "code": "void messageReceived() {\n    if (ready) readRequest(buffer);\n}"}
+    analysis = {"application_frames": [{"method_name": "readRequest"}, {"method_name": "messageReceived"}],
+                "exception_classes": []}
+    _add_stack_annotation_fallbacks([source], analysis)
+    flow = next(note for note in source["annotations"] if note["kind"] == "flow")
+    assert flow["line"] == 2
+    assert "readRequest()" in flow["comment"]
 
 
 def test_natural_language_question_without_log_returns_out_of_scope(monkeypatch):

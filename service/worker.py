@@ -18,9 +18,11 @@ from pathlib import Path
 
 from service.config import get_settings
 from service.drm import decrypt
+from service.document_comparison import run_next_comparison
 from service.embedding import embed
 from service.graph_rag import extract_knowledge_graph
 from service.jar_parser import parse_jar
+from service.legacy_office import LEGACY_OFFICE_FILTERS, convert_legacy_office
 from service.logging_setup import configure_logging
 from service.parsers import (
     Item,
@@ -95,17 +97,25 @@ def _parse(
     """
     asset_type = job.get("parser_type") or job["asset_type"]
     suffix = source.suffix.lower()
-    if asset_type == "document" and suffix == ".docx":
-        return parse_docx(source)
-    if asset_type == "document" and suffix == ".pptx":
-        return parse_pptx(source, output)
-    if asset_type == "document" and suffix == ".xlsx":
-        return parse_xlsx(source, output)
-    if asset_type == "document" and suffix == ".pdf":
-        docling = get_settings().solutions.docling
-        if docling.require_local_artifacts and not docling.artifacts_path:
-            raise RuntimeError("현재 profile은 로컬 Docling artifact 경로가 필요합니다")
-        return parse_pdf(source, output)
+    if asset_type in {"document", "incident"}:
+        if suffix in LEGACY_OFFICE_FILTERS:
+            if progress:
+                progress("parsing", f"구형 Office 파일({suffix})을 변환하고 있습니다.", None, None)
+            command = get_settings().solutions.legacy_office_command
+            with convert_legacy_office(source, output, command) as converted:
+                items, report = _parse(job, converted, output, progress)
+                return items, {**report, "legacy_office_format": suffix, "converted_format": converted.suffix}
+        if suffix == ".docx":
+            return parse_docx(source)
+        if suffix == ".pptx":
+            return parse_pptx(source, output)
+        if suffix == ".xlsx":
+            return parse_xlsx(source, output)
+        if suffix == ".pdf":
+            docling = get_settings().solutions.docling
+            if docling.require_local_artifacts and not docling.artifacts_path:
+                raise RuntimeError("현재 profile은 로컬 Docling artifact 경로가 필요합니다")
+            return parse_pdf(source, output)
     if asset_type == "document":
         return parse_text(source)
     if asset_type == "incident":
@@ -290,6 +300,10 @@ def run(poll_seconds: float | None = None) -> None:
         )
         for job in claimed:
             process(str(job["job_id"]), worker_id)
+        try:
+            run_next_comparison()
+        except Exception:
+            logger.exception("Could not check version comparison queue")
         time.sleep(poll)
 
 

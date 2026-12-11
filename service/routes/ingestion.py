@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from datetime import date
 from pathlib import Path
 from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
@@ -49,11 +50,12 @@ async def upload(
     file: UploadFile = File(...), asset_type: str = Form(...), asset_id: str = Form(""),
     subtype: str = Form("general"), title: str = Form(""), vendor: str = Form(""),
     product: str = Form(""), system_name: str = Form(""), service_name: str = Form(""),
-    component: str = Form(""), owner_org: str = Form(""),
+    component: str = Form(""), owner_org: str = Form(""), incident_occurred_on: date | None = Form(None),
     security_level: str = Form("internal"), version_label: str = Form("1"),
     lifecycle_status: str = Form(""), is_current: bool = Form(True),
     repository: str = Form(""), branch: str = Form(""), logical_path: str = Form(""),
     duplicate_action: str = Form("check"), confirmed_asset_id: str = Form(""),
+    confirmed_similar_version_id: UUID | None = Form(None),
     replace_version_ids: list[UUID] | None = Form(None),
     use_uploader_department: bool = Form(False),
     current_user: dict = Depends(authorize_uploader),
@@ -61,8 +63,8 @@ async def upload(
     """원본 파일을 저장하고 비동기 처리 작업을 등록한다.
 
     기본 요청(``duplicate_action=check``)에서 기존 문서 후보가 발견되면 DB에 등록하지
-    않고 409와 후보 목록을 반환한다. 사용자가 확인한 재요청은 ``new_asset`` 또는
-    ``new_version``으로 확정한다. ``asset_id``는 기존 API 호환용이며 업로드 화면에서는
+    않고 409와 후보 목록을 반환한다. 사용자가 확인하면 신규 자산 또는 기존 자산의 새
+    버전으로 등록한다. ``asset_id``는 기존 API 호환용이며 업로드 화면에서는
     사용자가 직접 입력하지 않는다.
     """
     settings = get_settings()
@@ -74,10 +76,15 @@ async def upload(
             headers={"Retry-After": str(max(1, int(settings.worker.poll_seconds)))},
         )
     lifecycle_status = lifecycle_status or settings.ingestion.default_lifecycle_status
-    if duplicate_action not in {"check", "new_asset", "new_version", "confirm_similar"}:
+    if duplicate_action not in {"check", "new_asset", "new_version", "confirm_similar", "new_similar_version"}:
         raise HTTPException(422, "duplicate_action이 올바르지 않습니다")
-    if duplicate_action == "new_version" and not confirmed_asset_id:
+    similar_version = duplicate_action == "new_similar_version"
+    if duplicate_action in {"new_version", "new_similar_version"} and not confirmed_asset_id:
         raise HTTPException(422, "새 버전 등록에는 confirmed_asset_id가 필요합니다")
+    if similar_version and (confirmed_similar_version_id is None or asset_id):
+        raise HTTPException(422, "유사 문서에서 선택한 버전 정보가 필요합니다")
+    if not similar_version and confirmed_similar_version_id is not None:
+        raise HTTPException(422, "유사 문서의 새 버전 등록에서만 대상 버전을 지정할 수 있습니다")
     if (replace_version_ids and duplicate_action != "confirm_similar") or (asset_id and duplicate_action == "confirm_similar"):
         raise HTTPException(422, "유사 문서 신규 등록에서만 삭제 대상을 지정할 수 있습니다")
 
@@ -88,6 +95,8 @@ async def upload(
     upload_type = asset_types.get_active_type(asset_type)
     if not upload_type or suffix not in allowed.get(upload_type["parser_type"], ()):
         raise HTTPException(422, "허용하지 않은 자산 유형/확장자 조합")
+    if incident_occurred_on and upload_type["parser_type"] != "incident":
+        raise HTTPException(422, "장애 발생일은 장애 사례 유형에서 입력할 수 있습니다")
     if lifecycle_status not in {"draft", "approved", "obsolete"}:
         raise HTTPException(422, "lifecycle_status가 올바르지 않습니다")
     if upload_type["parser_type"] == "source_code" and not repository.strip():
@@ -102,7 +111,11 @@ async def upload(
 
     # 클라이언트가 보낸 전체 경로는 버리고 basename만 사용한다. 운영체제에서 의미가
     # 달라질 수 있는 문자는 '_'로 치환하고 파일명 길이도 제한한다.
-    name = re.sub(r"[^\w.\-가-힣]", "_", Path(file.filename or "upload").name)[:160]
+    name = re.sub(r"[^\w.\-가-힣]", "_", Path(file.filename or "upload").name)
+    if len(name) > 160 and suffix:
+        name = name[:160 - len(suffix)] + name[-len(suffix):]
+    else:
+        name = name[:160]
     if not name or name.startswith("."):
         raise HTTPException(422, "파일명이 올바르지 않습니다")
     settings.paths.upload_root.mkdir(parents=True, exist_ok=True)
@@ -199,7 +212,7 @@ async def upload(
                 limit=duplicate_settings.max_candidates,
             )
 
-        if duplicate_action in {"check", "confirm_similar"} and candidates:
+        if duplicate_action in {"check", "confirm_similar", "new_similar_version"} and candidates:
             cleanup_upload()
             return JSONResponse(
                 status_code=status.HTTP_409_CONFLICT,
@@ -212,7 +225,7 @@ async def upload(
             )
 
         replace_versions = {}
-        if not asset_id and not candidates and duplicate_action in {"check", "confirm_similar"}:
+        if not asset_id and not candidates and duplicate_action in {"check", "confirm_similar", "new_similar_version"}:
             similar = assets.find_similar_filenames(
                 name, duplicate_settings.max_candidates,
             ) if duplicate_settings.enabled else []
@@ -227,15 +240,20 @@ async def upload(
                         "candidates": similar,
                     }),
                 )
-            requested = set(replace_version_ids or [])
             available = {item["current_version_id"]: item["asset_id"] for item in similar}
-            if not requested.issubset(available):
-                raise HTTPException(409, "삭제 대상이 변경되었습니다. 유사 문서를 다시 확인해 주세요.")
-            replace_versions = {available[version_id]: version_id for version_id in requested}
+            if similar_version:
+                selected_similar_asset = available.get(confirmed_similar_version_id)
+                if selected_similar_asset is None or str(selected_similar_asset) != confirmed_asset_id:
+                    raise HTTPException(409, "선택한 문서의 버전이 변경되었습니다. 유사 문서를 다시 확인해 주세요.")
+            else:
+                requested = set(replace_version_ids or [])
+                if not requested.issubset(available):
+                    raise HTTPException(409, "삭제 대상이 변경되었습니다. 유사 문서를 다시 확인해 주세요.")
+                replace_versions = {available[version_id]: version_id for version_id in requested}
 
         # 새 버전 선택은 직전 후보 목록 안의 Asset에만 허용한다. 확인 화면을 우회해
         # 임의 Asset UUID에 버전을 연결하는 요청을 차단한다.
-        selected_asset_id = confirmed_asset_id if duplicate_action == "new_version" else asset_id
+        selected_asset_id = confirmed_asset_id if duplicate_action in {"new_version", "new_similar_version"} else asset_id
         if duplicate_action == "new_version":
             candidate_by_id = {str(item["asset_id"]): item for item in candidates}
             selected = candidate_by_id.get(confirmed_asset_id)
@@ -278,7 +296,7 @@ async def upload(
         # 실패하면 모두 rollback되어 고아 Version/Job이 남지 않는다.
         version, job = assets.create_version_and_job(
             asset_id=resolved_asset_id, version_label=version_label, source_filename=name,
-            source_path=str(target), sha256=digest_value,
+            source_path=str(target), sha256=digest_value, incident_occurred_on=incident_occurred_on,
             lifecycle_status=lifecycle_status, is_current=is_current,
             effective_from=None, effective_to=None, repository=repository, branch=branch,
             logical_path=logical_path, max_attempts=settings.worker.max_attempts,
@@ -290,6 +308,7 @@ async def upload(
             client_ip=normalize_client_ip(request.client.host if request.client else None),
             user_agent=request.headers.get("user-agent", "")[:500] or None,
             **({"replace_versions": replace_versions} if replace_versions else {}),
+            **({"similar_base_version": confirmed_similar_version_id, "expected_asset_type": asset_type} if similar_version else {}),
         )
         return {"asset_id": resolved_asset_id, "version_id": version["version_id"],
                 "job_id": job["job_id"], "status": job["status"], "size": size}

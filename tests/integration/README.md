@@ -11,13 +11,15 @@
 - worker claim, 파싱, deterministic embedding, pgvector 적재
 - FTS·pgvector 기반 검색 결과와 1024차원 벡터 저장
 - 기존 문서 후보 확인 후 새 Version 연결과 업로드 감사 이력
-- 비슷한 제목(`builder.jar`/`builder-api.jar`)만으로 중복 후보가 되지 않는지 확인
+- 일반 중복 후보와 유사 파일명 확인을 구분하는지 검증
+- 유사 파일명 목록에서 새 버전으로 연결하고, 다른 유형이거나 대상 버전이 바뀐 요청을 거부하는지 확인
 
-테스트 DB에 `sql/001_pgvector.sql`을 적용한 뒤 다음과 같이 실행합니다.
+테스트 DB에 `sql/001_pgvector.sql`을 적용한 뒤 증분 마이그레이션과 테스트를 실행합니다.
 
 ```bash
 export RAG_PROFILE=unit-test
 export RAG_DB_DSN='postgresql://ragtest:비밀번호@127.0.0.1:55432/ragdb'
+.venv/bin/python -m scripts.apply_migrations
 .venv/bin/python -m pytest -q
 ```
 
@@ -45,3 +47,6 @@ export RAG_DB_DSN='postgresql://ragtest:비밀번호@127.0.0.1:55432/ragdb'
 14. 스택트레이스의 오류 frame과 `code_symbols` 연결, 디컴파일 line 차이 안내 확인
 15. `/api/v1/chat`과 `/api/v1/external/answer`의 동일 근거·답변 정책과 외부 ACL 확인
 16. `RAG_AUTH_ENABLED=true` 전환 후 로그인 세션·만료·로그아웃 회귀 시험
+17. 문서관리에서 두 일반 문서 버전의 문단·조항 비교와 JAR 클래스·메서드 비교
+18. 대형 JAR 비교 요청의 `202` 응답, 결과 조회, 동일 버전 쌍의 결과 재사용 확인
+19. 첫 화면·후속 추천 질문에서 검색 결과가 확인된 항목이 표시되고, 검색에 사용한 문구가 답변 카드에 나타나는지 확인

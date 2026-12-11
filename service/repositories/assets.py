@@ -461,6 +461,8 @@ def create_version_and_job(
     max_attempts: int, audit_action: str, employee_id: str, employee_name: str,
     department: str, client_ip: str | None, user_agent: str | None,
     upper_department: str = "", replace_versions: dict[UUID, UUID] | None = None,
+    incident_occurred_on: date | None = None,
+    similar_base_version: UUID | None = None, expected_asset_type: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """새 Version과 ingestion job을 원자적으로 생성한다.
 
@@ -470,14 +472,37 @@ def create_version_and_job(
     version_id, job_id = uuid4(), uuid4()
     with connect() as conn:
         target = conn.execute(
-            """SELECT t.archived_at FROM assets a JOIN asset_types t ON t.code=a.asset_type
+            """SELECT a.asset_type, t.archived_at FROM assets a JOIN asset_types t ON t.code=a.asset_type
                WHERE a.asset_id=%s AND a.deleted_at IS NULL FOR NO KEY UPDATE OF a FOR SHARE OF t""",
             (UUID(str(asset_id)),),
         ).fetchone()
         if not target:
+            if similar_base_version is not None:
+                raise SimilarUploadConflict("선택한 문서를 찾을 수 없습니다. 유사 문서를 다시 확인해 주세요.")
             raise LookupError("asset을 찾을 수 없습니다")
         if target["archived_at"] is not None:
             raise InactiveAssetTypeError("사용할 수 없는 자산 유형입니다. 유형 목록을 다시 확인해 주세요.")
+        if similar_base_version is not None:
+            latest = conn.execute(
+                """SELECT version_id FROM asset_versions WHERE asset_id=%s
+                   ORDER BY is_current DESC, created_at DESC, version_id DESC LIMIT 1""",
+                (UUID(str(asset_id)),),
+            ).fetchone()
+            if target["asset_type"] != expected_asset_type or not latest or latest["version_id"] != similar_base_version:
+                raise SimilarUploadConflict("선택한 문서의 버전 또는 자산유형이 변경되었습니다. 유사 문서를 다시 확인해 주세요.")
+            if version_label == "1":
+                next_label = conn.execute(
+                    """SELECT greatest(count(*), coalesce(max(CASE WHEN version_label ~ '^[0-9]{1,9}$'
+                                                                   THEN version_label::integer END), 0)) + 1 AS label
+                       FROM asset_versions WHERE asset_id=%s""",
+                    (UUID(str(asset_id)),),
+                ).fetchone()
+                version_label = str(next_label["label"])
+        if incident_occurred_on is not None:
+            conn.execute(
+                "UPDATE assets SET metadata=metadata || %s, updated_at=now() WHERE asset_id=%s",
+                (Jsonb({"incident_occurred_on": incident_occurred_on.isoformat()}), UUID(str(asset_id))),
+            )
         if is_current:
             conn.execute("UPDATE asset_versions SET is_current=false WHERE asset_id=%s AND is_current",
                          (UUID(str(asset_id)),))

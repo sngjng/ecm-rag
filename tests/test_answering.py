@@ -7,8 +7,8 @@ from uuid import uuid4
 
 from service.answering import DECOMPILED_LINE_NOTICE, answer_documents
 from service.llm import LlmGenerationError
-from service.routes.chat import chat
-from service.schemas import ChatRequest
+from service.routes.chat import chat, verify_questions
+from service.schemas import ChatRequest, QuestionVerificationRequest
 
 
 def test_chat_results_include_registration_for_the_matched_version():
@@ -34,6 +34,24 @@ def test_chat_results_include_registration_for_the_matched_version():
     assert [row["registered_date"] for row in response["results"]] == [registered_date] * 2 + [None]
     assert "<h2>등록 문서</h2>" in response["results"][0]["content_html"]
     assert "<strong>답변</strong>" in response["answer_html"]
+
+
+def test_chat_reports_selected_document_title_in_scope_without_matching_chunks():
+    version_id = uuid4()
+    registered_date = date(2026, 11, 30)
+    registration = {
+        "title": "서버 운영 매뉴얼", "source_filename": "manual.pdf",
+        "lifecycle_status": "approved", "registered_date": registered_date,
+    }
+    with (
+        patch("service.routes.chat.answer_documents", return_value={
+            "results": [], "search_scope": {"criteria": ["선택한 문서 버전"]},
+        }),
+        patch("service.routes.chat.get_version_registrations", return_value={version_id: registration}) as lookup,
+    ):
+        response = chat(ChatRequest(query="재기동 전에 뭘 확인해야 해?", document_version_id=version_id))
+    lookup.assert_called_once_with([version_id])
+    assert response["search_scope"]["documents"] == [{"title": "서버 운영 매뉴얼", "registered_date": registered_date}]
 
 
 def test_followup_rewrites_before_search_and_reports_usage():
@@ -73,6 +91,8 @@ def test_followup_rewrites_before_search_and_reports_usage():
         response = answer_documents(request)
 
     assert retrieve.call_args.args == (response["interpreted_query"],)
+    assert response["search_intent"]["query"] == retrieve.call_args.args[0]
+    assert {"label": "문서 단서", "value": "운영 매뉴얼"} in response["search_intent"]["hints"]
     assert retrieve.call_args.kwargs["preferred_asset_ids"] == [asset_id]
     assert [(row["citation_index"], row["page_start"]) for row in response["results"]] == [(1, 12), (2, 14)]
     assert response["metrics"]["prompt_tokens"] == 1120
@@ -93,8 +113,45 @@ def test_followup_falls_back_to_original_query_when_rewrite_fails():
         ))
     assert retrieve.call_args.args == ("추가 조건은?",)
     assert response["interpreted_query"] is None
+    assert response["search_intent"]["query"] == "추가 조건은?"
     assert response["metrics"]["prompt_tokens"] is None
     assert response["metrics"]["estimated_cost_krw"] is None
+
+
+def test_question_verification_keeps_wording_when_only_the_search_hint_finds_evidence():
+    version = uuid4()
+    title = "세션 복구를 진행하기 전에 확인할 내용을 알려줘"
+    request = QuestionVerificationRequest(candidates=[
+        {"text": title, "search_hint": "세션 복구", "document_version_id": version},
+        {"text": "접근 로그 보관 절차를 알려줘", "search_hint": "로그 보관"},
+    ])
+    settings = SimpleNamespace(models=SimpleNamespace(llm=SimpleNamespace(context_top_k=8)))
+    with (
+        patch("service.routes.chat.get_settings", return_value=settings),
+        patch("service.routes.chat.search", side_effect=lambda query, **_: ([{"asset_id": version}] if query == "세션 복구" else [])) as retrieve,
+    ):
+        response = verify_questions(request)
+    assert response["questions"] == [{"text": title, "search_query": "세션 복구", "document_version_id": version}]
+    assert retrieve.call_args_list[1].kwargs["document_version_id"] == version
+
+
+def test_recommended_question_uses_verified_search_but_answers_original_wording():
+    question = "세션 복구 전에 확인할 조건과 예외를 알려줘"
+    request = ChatRequest(query=question, suggested_search_query="세션 복구", conversational_search=True,
+                          history=[{"role": "user", "content": "이전 질문"}])
+    settings = SimpleNamespace(models=SimpleNamespace(llm=SimpleNamespace(context_top_k=8)),
+                               graph_rag=SimpleNamespace(enabled=False))
+    with (
+        patch("service.answering.get_settings", return_value=settings),
+        patch("service.answering.search", return_value=[{"asset_id": uuid4()}]) as retrieve,
+        patch("service.answering.generate_answer", return_value="세션 상태를 확인하세요 [1].") as generate,
+    ):
+        response = answer_documents(request)
+    assert response["search_intent"]["query"] == "세션 복구"
+    retrieve.assert_called_once()
+    assert retrieve.call_args.args == ("세션 복구",)
+    generate.assert_called_once()
+    assert generate.call_args.args[0] == question
 
 
 def test_followup_limits_search_to_requested_previous_versions():

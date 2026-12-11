@@ -12,11 +12,12 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from fastapi.responses import FileResponse
 from psycopg.errors import CheckViolation, ForeignKeyViolation, UniqueViolation
-from service.dependencies import authorize, authorize_uploader
+from service.dependencies import authorize, authorize_document_management, authorize_uploader
 from service.config import get_settings
+from service.document_comparison import ComparisonError, get_comparison, start_comparison
 from service.markdown_viewer import render_markdown
 from service.repositories import assets
-from service.schemas import AssetCreate, AssetType, AssetUpdate, RelationCreate
+from service.schemas import AssetCreate, AssetType, AssetUpdate, RelationCreate, VersionComparisonRequest
 
 
 router = APIRouter(prefix="/assets", tags=["assets"], dependencies=[Depends(authorize)])
@@ -124,6 +125,27 @@ def list_versions(asset_id: UUID):
         {key: value for key, value in version.items() if key != "source_path"}
         for version in versions
     ]}
+
+
+@router.post("/{asset_id}/version-comparisons", dependencies=[Depends(authorize_document_management)])
+def create_version_comparison(asset_id: UUID, payload: VersionComparisonRequest, response: Response):
+    try:
+        result = start_comparison(asset_id, payload.before_version_id, payload.after_version_id)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ComparisonError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    if result["status"] == "queued":
+        response.status_code = status.HTTP_202_ACCEPTED
+    return result
+
+
+@router.get("/{asset_id}/version-comparisons/{comparison_id}", dependencies=[Depends(authorize_document_management)])
+def read_version_comparison(asset_id: UUID, comparison_id: UUID):
+    try:
+        return get_comparison(asset_id, comparison_id)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
 
 
 @router.get("/{asset_id}/versions/{version_id}/download")

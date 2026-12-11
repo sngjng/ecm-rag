@@ -327,8 +327,10 @@ psql "$RAG_DB_DSN" -v ON_ERROR_STOP=1 \
 ```
 
 `bin/start.sh`는 증분 migration `002_session_auth_audit.sql`부터
-`013_asset_types.sql`까지 적용하지만, 신규 DB의
+`015_version_comparisons.sql`까지 적용하지만, 신규 DB의
 `001_pgvector.sql`은 자동 생성하지 않습니다.
+`014_document_lookup_indexes.sql`은 조회용 인덱스를 추가하고, `015_version_comparisons.sql`은
+대형 JAR 비교 작업·결과 테이블과 코드 심볼 인덱스를 추가합니다. 기존 업로드나 임베딩은 다시 처리할 필요가 없습니다.
 
 검증:
 
@@ -539,9 +541,8 @@ Asset/Version을 만들지 않고 기존 job의 시도 횟수와 오류 상태�
 그 작업을 계속 추적하며, 실제로 `completed`인 원본만 기존 문서 확인 대상으로 봅니다.
 
 일반 중복 후보는 동일 SHA-256, 동일 `repository + logical_path`, 동일 파일명 또는
-대소문자·공백을 정규화한 정확한 제목 일치로만 찾습니다. `builder.jar`와
-`builder-api.jar`처럼 이름이나 제목이 유사할 뿐인 자료는 후보로 보지 않습니다. 후보가
-발견되어도 자동으로 버전을 연결하지 않고 화면에서 새 버전/별도 신규 자산을 확인합니다.
+대소문자·공백을 정규화한 정확한 제목 일치로 찾습니다. 후보가 없으면 파일명이 비슷한 자산을 별도 목록에
+표시합니다. 같은 자산유형의 문서 한 건을 선택해 새 버전으로 연결하거나 별도 자산으로 등록할 수 있습니다.
 
 ## 11. Docling·EasyOCR·모델 설정
 
@@ -663,11 +664,14 @@ ECM_RAG_DB_POOL_MAX_SIZE=10
 
 ### 12.3 주요 YAML 설정
 
+nginx를 통해 업로드할 때 `POST /api/v1/ingestion/uploads`가 nginx HTML과 함께 HTTP 413을 반환하면 해당 요청을 처리하는 nginx `server` 또는 `location`의 `client_max_body_size`를 확인합니다. 앱의 파일 한도가 10 MiB라면 multipart 요청 크기 여유를 두어 `client_max_body_size 12m;`로 설정할 수 있습니다. 설정을 저장하고 `nginx -t`로 검사한 뒤 nginx를 reload합니다.
+
 | 키 | 의미 | 변경 시 주의사항 |
 |---|---|---|
 | `server.max_upload_mb` | 파일 1건 크기 제한 | HTML과 서버 모두 현재 10MiB |
 | `paths.upload_root` | 원본 파일 경로 | 기존 DB source_path와 함께 이전 |
 | `paths.artifact_root` | 변환 산출물 경로 | 디스크 사용량·백업 정책 확인 |
+| `solutions.legacy_office_command` | DOC·XLS·PPT를 변환할 LibreOffice 명령 | 기본 `soffice`. Worker 계정의 PATH 또는 절대 경로 확인 |
 | `database.vector.hnsw_ef_search` | vector 검색 정확도/비용 | 높을수록 느리고 recall 향상 |
 | `database.pool.max_size` | OS 프로세스별 DB 연결 풀 상한 | 전체 프로세스 수를 곱해 PostgreSQL `max_connections` 이내로 설정 |
 | `models.embedding.dimension` | embedding 차원 | SQL `vector(N)`과 반드시 동일 |
@@ -687,6 +691,34 @@ ECM_RAG_DB_POOL_MAX_SIZE=10
 | `worker.lease_seconds` | 비정상 worker 회수 기준 | 대형 PDF 처리시간보다 충분히 길게 |
 | `worker.max_attempts` | 자동 시도 횟수 | 반복 실패 시 failed 전환 |
 | `ingestion.max_pending_jobs` | queued+processing 상한 | 초과 시 HTTP 429 |
+
+### 12.4 운영 업로드 원본 경로 이전
+
+`prod.yaml`의 `paths.upload_root`를 `/Logs/ecm-rag/uploads`로 바꾸면 신규 업로드는 새 경로에 저장됩니다.
+기존 다운로드와 재처리도 이어가려면 원본의 UUID 하위 폴더·권한을 보존해 복사하고 운영 DB의
+`rag.asset_versions.source_path`를 갱신합니다. 운영과 테스트가 같은 DB와 스키마를 공유하는 경우에는
+경로도 공유하므로 적용 전에 환경을 분리해야 합니다.
+
+1. API와 Worker를 중지하고 운영 DB를 백업한 뒤 기존 원본을 새 위치로 복사합니다.
+2. 운영 프로젝트 루트에서 실제 운영 `.env`를 읽어 `RAG_PROFILE=prod`인지 확인합니다. 아래 변수에는
+   이전 원본 루트와 사전에 확인한 운영 DB 이름·주소·포트를 지정합니다. Unix 소켓 접속의 주소는 `local`입니다.
+3. 첫 실행에서 대상 건수와 경로 예시를 확인합니다. 동일 명령에 `-v apply=true`를 추가한 두 번째 실행에서만
+   경로가 갱신됩니다. [운영 경로 이전 SQL](sql/relocate_upload_root.sql)
+
+```bash
+set -a
+source .env
+set +a
+psql -X "$RAG_DB_DSN" \
+  -v old_upload_root="$PREVIOUS_UPLOAD_ROOT" \
+  -v prod_database="$PROD_DB_NAME" \
+  -v prod_address="$PROD_DB_ADDRESS" \
+  -v prod_port="$PROD_DB_PORT" \
+  -f sql/relocate_upload_root.sql
+```
+
+이 SQL은 `bin/start.sh`에서 자동 실행되지 않습니다. `prod` 프로필 또는 접속 DB 확인이 실패하면 진행이
+중단됩니다. 앱 재기동 후 이전 원본 다운로드와 신규 업로드를 확인합니다. DB 자체 재시작과 벡터 재색인은 필요 없습니다.
 
 ## 13. 시작·종료·재시작
 
@@ -897,13 +929,13 @@ curl -sS --cookie /tmp/ecm-rag-cookie.txt \
 
 로그분석 화면에서 인증 사용자는 템플릿을 선택할 수 있습니다. 등록·수정은 관리자 페이지의
 **템플릿 관리**에서 수행합니다. 최대 1,000,000자의 로그에서 오류 코드·예외·호출 프레임을 선별한 뒤 내부
-PostgreSQL/pgvector 검색 결과와 함께 LLM에 전달합니다. 내부 검색의 문서명·검색 순위·
-청크 원문은 브라우저와 `POST /api/v1/incident-guide/analyze` 응답에 노출하지 않습니다.
+PostgreSQL/pgvector 검색 결과와 함께 LLM에 전달합니다. 브라우저는 응답의 `source_evidence`에 담긴
+일치 코드 발췌와 주석을 기본으로 접힌 **소스코드 근거**에서 보여줍니다. 이 영역은 Word 보고서에서 제외됩니다.
 템플릿은 `rag.response_templates`에 저장되고 수정 사번과 시각을 함께 기록합니다.
 로그에서 시각을 확인할 수 있으면 오류·예외 설명에 해당 타임스탬프를 포함합니다. 화면
 하단 도식은 스택트레이스의 애플리케이션 frame을 역순으로 재구성하여 호출자 메서드부터
 오류 발생 메서드와 예외 전파까지 표시합니다. 업로드된 Java/JAR 소스 심볼과 일치한
-메서드는 `RAG 소스 확인`으로 표시하지만 RAG 원문 자체는 공개하지 않습니다.
+메서드는 `RAG 소스 확인`으로 표시합니다.
 
 DB에서 `assets`를 직접 `DELETE`하면 하위 Version·Job·Chunk에 `ON DELETE CASCADE`가
 설정되어 있지만, 감사 이력 `upload_audit`은 cascade 대상이 아니므로 이력이 존재하면
@@ -926,8 +958,9 @@ DB 직접 삭제는 감사 이력 보존 정책과 백업을 확정한 후 별�
    해결 가이드가 생성되고 조회 청크가 화면에 노출되지 않는지 확인합니다.
 8. **로그분석 → 템플릿**에서 저장된 템플릿을 선택합니다. 등록·수정은 관리자 계정의
    **데이터 관리 → 템플릿 관리**에서 확인합니다.
-9. 로그인한 업로더 또는 관리자로 **문서 관리**를 열고 **통합검색**에서 원본 파일명의 일부분을
-   검색합니다. 문서명·자산유형·등록일자의 양방향 정렬과 정렬 변경 후 첫 페이지 이동을 확인합니다.
+9. 로그인한 업로더 또는 관리자로 **문서 관리**를 열고 **통합검색**에서 `팀명 | 원본 파일명 일부`를 입력합니다.
+   두 조건의 교집합, 본문 검색 전환, 정렬 변경 후 첫 페이지 이동을 확인합니다. 같은 자산의 처리 완료 버전 두 개로
+   비교하고, 대형 JAR는 창을 다시 열어 동일 버전 쌍의 결과를 확인합니다.
 10. 마지막으로 PDF/EasyOCR/GPU 부하 시험을 수행합니다.
 
 대형 PDF는 CPU 환경에서 매우 오래 걸릴 수 있으므로 최초 점검은 작은 문서로 진행합니다.
@@ -1281,6 +1314,10 @@ web/search.html 또는 내부 업무 시스템
 | POST | `/api/v1/search` | 조건부 | 검색 결과만 반환 |
 | POST | `/api/v1/search/uploads` | 업로더·관리자 로그인 | 문서 관리 통합검색·등록 기간·정렬 |
 | POST | `/api/v1/chat` | 조건부 | 검색+LLM 답변 |
+| POST | `/api/v1/chat/verify-questions` | 조건부 | 첫 화면 추천 후보의 검색 결과 검증 |
+| POST | `/api/v1/chat/followup-questions` | 조건부 | 답변 기반 후속 추천 생성과 검색 검증 |
+| POST | `/api/v1/assets/{asset}/version-comparisons` | 업로더·관리자 로그인 | 버전 비교 요청. 대형 JAR 대기 시 `202` |
+| GET | `/api/v1/assets/{asset}/version-comparisons/{comparison}` | 업로더·관리자 로그인 | 대형 JAR의 비교 상태와 결과 조회 |
 | POST | `/api/v1/external/answer` | 없음 | 내부 시스템 검색+LLM 답변·스택트레이스 분석 |
 | GET | `/api/v1/assets/stats/counts` | 조건부 | 유형별 자산 수 |
 | GET | `/api/v1/assets/{asset}/versions/{version}/download` | 조건부 | 원본 다운로드 |

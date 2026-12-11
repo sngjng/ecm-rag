@@ -5,6 +5,22 @@ from io import BytesIO
 from docx import Document
 
 from service.incident_report import build_incident_report
+from service.schemas import IncidentReportRequest
+
+
+def test_report_ignores_source_evidence_sent_by_older_client():
+    payload = IncidentReportRequest.model_validate({
+        "answer": "# 조치\n확인 절차를 완료합니다.\n\n```bash\n./check-status\n```\n\n## 추가 정보\n마지막 항목입니다.",
+        "source_evidence": [{"file_name": "source.jar", "code": "void load() {}"}],
+    })
+    assert payload.model_dump() == {"answer": payload.answer}
+    content = build_incident_report(answer=payload.answer)
+    document = Document(BytesIO(content))
+    paragraphs = [paragraph.text for paragraph in document.paragraphs]
+    assert "마지막 항목입니다." in paragraphs
+    assert "./check-status" in paragraphs
+    assert "소스 코드 근거" not in paragraphs
+    assert "void load() {}" not in paragraphs
 
 
 def test_build_incident_report_exports_only_dynamic_guide_content():

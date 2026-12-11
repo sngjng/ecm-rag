@@ -278,6 +278,38 @@ def test_similar_filename_upload_requires_explicit_choice(
     assert client.get(original_url, headers=auth_headers).status_code == (404 if replace_existing else 200)
 
 
+def test_similar_filename_can_add_version_without_renaming(client, auth_headers):
+    endpoint = "/api/v1/ingestion/uploads"
+    original = client.post(
+        endpoint, headers=auth_headers, data={"asset_type": "document"},
+        files={"file": ("계획서.txt", b"original plan", "text/plain")},
+    )
+    assert original.status_code == 202, original.text
+    original = original.json()
+    files = {"file": ("계획서_v2.txt", b"updated plan", "text/plain")}
+    check = client.post(endpoint, headers=auth_headers, data={"asset_type": "document"}, files=files)
+    assert check.status_code == 409, check.text
+    assert check.json()["code"] == "similar_filename_confirmation_required"
+    choice = {
+        "duplicate_action": "new_similar_version", "asset_type": "document",
+        "confirmed_asset_id": original["asset_id"], "confirmed_similar_version_id": original["version_id"],
+    }
+    wrong_type = client.post(endpoint, headers=auth_headers, data={**choice, "asset_type": "incident"}, files=files)
+    assert wrong_type.status_code == 409, wrong_type.text
+    accepted = client.post(endpoint, headers=auth_headers, data=choice, files=files)
+    assert accepted.status_code == 202, accepted.text
+    assert accepted.json()["asset_id"] == original["asset_id"]
+    versions = client.get(f"/api/v1/assets/{original['asset_id']}/versions", headers=auth_headers).json()["items"]
+    assert [(item["source_filename"], item["version_label"], item["is_current"]) for item in versions] == [
+        ("계획서_v2.txt", "2", True), ("계획서.txt", "1", False),
+    ]
+    stale = client.post(
+        endpoint, headers=auth_headers, data=choice,
+        files={"file": ("계획서_v3.txt", b"third plan", "text/plain")},
+    )
+    assert stale.status_code == 409, stale.text
+
+
 def test_upload_compares_across_asset_types_and_edit_requeues_original(client, auth_headers):
     from service.db import connect
 

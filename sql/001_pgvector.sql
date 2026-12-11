@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS rag.asset_versions (
   asset_id uuid NOT NULL REFERENCES rag.assets(asset_id) ON DELETE CASCADE,
   version_label text NOT NULL,
   source_filename text NOT NULL,
+  -- 업로드 시 활성 프로필의 upload_root를 기준으로 원본 절대경로를 저장한다.
+  -- 운영 원본을 /Logs/ecm-rag/uploads로 옮길 때는 운영 DB 전용 relocate_upload_root.sql을 사용한다.
   source_path text NOT NULL,
   sha256 char(64) NOT NULL,
   repository text,

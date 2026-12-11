@@ -13,17 +13,28 @@ from uuid import UUID
 import numpy as np
 
 from retrieval.rrf import reciprocal_rank_fusion
+from service.class_methods import requested_method
 from service.config import get_settings
 from service.db import connect
 from service.embedding import embed
 from service.reranking import rerank_remote
-from service.schemas import UploadSearchRequest
+from service.schemas import DocumentLookupRequest, UploadSearchRequest
 
 TOKEN = re.compile(r"[\w.$/-]{3,}", re.UNICODE)
 STACK_FRAME = re.compile(
     r"^\s*(?:at\s+)?([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+)\.([\w$<>]+)\s*\(",
     re.MULTILINE,
 )
+
+
+def _stack_lookup_key(qualified_class: str, method: str) -> tuple[str, list[str], list[str]]:
+    package, _, class_part = qualified_class.rpartition(".")
+    # 디컴파일 소스의 내부 클래스는 Outer 또는 Inner로 저장될 수 있다.
+    class_names = list(dict.fromkeys((class_part, class_part.split("$")[0], class_part.split("$")[-1])))
+    method_names = [method]
+    if method in {"<init>", "<clinit>"}:
+        method_names.extend(class_names)
+    return package, class_names, list(dict.fromkeys(method_names))
 
 
 def _stack_frame_keys(query: str) -> list[tuple[str, list[str], list[str]]]:
@@ -35,15 +46,7 @@ def _stack_frame_keys(query: str) -> list[tuple[str, list[str], list[str]]]:
         if (qualified_class, method) in seen:
             continue
         seen.add((qualified_class, method))
-        package, _, class_part = qualified_class.rpartition(".")
-        # 디컴파일 소스의 inner class 표현은 AST에 따라 Outer 또는 Inner로 저장될 수 있다.
-        class_names = list(dict.fromkeys(
-            (class_part, class_part.split("$")[0], class_part.split("$")[-1])
-        ))
-        method_names = [method]
-        if method in {"<init>", "<clinit>"}:
-            method_names.extend(class_names)
-        keys.append((package, class_names, list(dict.fromkeys(method_names))))
+        keys.append(_stack_lookup_key(qualified_class, method))
         if len(keys) >= 8:
             break
     return keys
@@ -125,16 +128,29 @@ def _filters(
     return statement, values
 
 
+def document_lookup_filters(request: DocumentLookupRequest) -> tuple[str, tuple]:
+    """문서 목록과 본문 검색에 같은 구조화 조건을 적용한다."""
+    sql, values = _filters(request.asset_type, None, None, None, False)
+    sql += " AND v.is_current AND v.indexed_at IS NOT NULL"
+    if request.registered_from:
+        sql += " AND v.created_at >= (%s::date::timestamp AT TIME ZONE 'Asia/Seoul')"
+        values = (*values, request.registered_from)
+    if request.registered_to:
+        sql += " AND v.created_at < ((%s::date + 1)::timestamp AT TIME ZONE 'Asia/Seoul')"
+        values = (*values, request.registered_to)
+    return sql, values
+
+
 def _stack_symbol_lanes(
     conn: Any,
-    query: str,
+    keys: list[tuple[str, list[str], list[str]]],
     filter_sql: str,
     filter_values: tuple,
     exact_top_k: int,
 ) -> list[list[str]]:
     """stack frame의 package/class/method로 소스 심볼 후보를 만든다."""
     lanes: list[list[str]] = []
-    for package, class_names, method_names in _stack_frame_keys(query):
+    for package, class_names, method_names in keys:
         rows = conn.execute(
             """SELECT c.chunk_id
                FROM code_symbols s JOIN chunks c USING(chunk_id)
@@ -144,7 +160,7 @@ def _stack_symbol_lanes(
                  AND s.class_name=ANY(%s)
                  AND s.symbol_name=ANY(%s)"""
             + filter_sql
-            + " ORDER BY c.created_at DESC LIMIT %s",
+            + " ORDER BY c.created_at DESC, s.start_line, c.chunk_id LIMIT %s",
             (package, class_names, method_names, *filter_values, exact_top_k),
         ).fetchall()
         lanes.append([row["chunk_id"] for row in rows])
@@ -298,7 +314,7 @@ def _retrieve_lanes(
     """한 검색 범위에서 exact·graph·FTS·vector lane을 생성한다."""
     retrieval = settings.retrieval
     lanes = _stack_symbol_lanes(
-        conn, query, filter_sql, filter_values, retrieval.exact_top_k
+        conn, _stack_frame_keys(query), filter_sql, filter_values, retrieval.exact_top_k
     )
     lanes.extend(_identifier_lanes(
         conn, query, filter_sql, filter_values, retrieval.exact_top_k
@@ -339,6 +355,62 @@ def _fetch_candidates(conn: Any, ranked: list[str]) -> dict[str, dict]:
         (ranked,),
     ).fetchall()
     return {row["chunk_id"]: row for row in rows}
+
+
+def search_stack_sources(frames: list[dict], *, limit: int) -> list[dict]:
+    """이미 구조화된 애플리케이션 호출에서 프레임당 소스 청크 한 건을 조회한다."""
+    references = dict.fromkeys((frame["class_name"], frame["method_name"]) for frame in frames[:8])
+    if not references or limit < 1:
+        return []
+    keys = [_stack_lookup_key(qualified_class, method) for qualified_class, method in references]
+    filter_sql, filter_values = _filters(None, None, None, None, False)
+    with connect() as conn:
+        lanes = _stack_symbol_lanes(conn, keys, filter_sql, filter_values, 1)
+        ranked = list(dict.fromkeys(chunk_id for lane in lanes for chunk_id in lane))[:limit]
+        if not ranked:
+            return []
+        candidates = _fetch_candidates(conn, ranked)
+    return [candidates[chunk_id] for chunk_id in ranked if chunk_id in candidates]
+
+
+def _exact_method_results(
+    target: tuple[str, str, str],
+    filter_sql: str,
+    filter_values: tuple,
+    preferred_asset_ids: list[UUID],
+    limit: int,
+) -> list[dict]:
+    package, class_name, name = target
+    with connect() as conn:
+        rows = conn.execute(
+            """SELECT c.chunk_id
+               FROM code_symbols s JOIN chunks c USING(chunk_id)
+               JOIN assets a ON a.asset_id=c.asset_id
+               JOIN asset_versions v ON v.version_id=c.version_id
+               WHERE s.symbol_name=%s AND s.symbol_type IN ('method', 'function')
+                 AND (%s::text IS NULL OR s.class_name=%s)
+                 AND (%s::text IS NULL OR s.package_name=%s)"""
+            + filter_sql
+            + """ GROUP BY c.chunk_id, a.asset_id, v.version_id, v.is_current
+                  ORDER BY (a.asset_id=ANY(%s::uuid[])) DESC, v.is_current DESC,
+                           min(s.file_path), min(s.start_line), c.chunk_id
+                  LIMIT %s""",
+            (name, class_name or None, class_name, package or None, package,
+             *filter_values, preferred_asset_ids, limit),
+        ).fetchall()
+        ranked = [row["chunk_id"] for row in rows]
+        if not ranked:
+            return []
+        by_id = _fetch_candidates(conn, ranked)
+    preferred_ids = {str(asset_id) for asset_id in preferred_asset_ids}
+    return [
+        dict(
+            by_id[chunk_id], rrf_score=None, rerank_score=None, vector_distance=None,
+            preferred_document=str(by_id[chunk_id]["asset_id"]) in preferred_ids,
+            neighbor_context=[],
+        )
+        for chunk_id in ranked if chunk_id in by_id
+    ]
 
 
 def _rerank_candidates(
@@ -391,6 +463,44 @@ def _fetch_neighbor_content(
     return {row["chunk_id"]: row["display_content"] for row in rows}
 
 
+def list_class_method_symbols(
+    class_reference: str, *, asset_type: str | None, system_name: str | None,
+    vendor: str | None, product: str | None, include_obsolete: bool,
+    document_version_id: UUID | None, scoped_version_ids: list[UUID] | None,
+) -> list[dict]:
+    """코드 심볼의 청크 분할을 합치고 선언된 메서드 전체를 읽는다."""
+    package, _, class_name = class_reference.rpartition(".")
+    filter_sql, filter_values = _filters(
+        asset_type, system_name, vendor, product, include_obsolete,
+        document_version_id, scoped_version_ids=scoped_version_ids,
+    )
+    with connect() as conn:
+        return conn.execute(
+            r"""SELECT a.asset_id, a.asset_type, a.title, t.parser_type,
+                       v.version_id, v.version_label, v.source_filename,
+                       s.package_name, s.language, s.file_path, s.symbol_type, s.symbol_name,
+                       COALESCE(NULLIF(min(s.signature), ''),
+                           (array_agg(split_part(c.display_content, E'\n', 1)
+                                      ORDER BY s.start_line, s.symbol_id))[1]) AS signature,
+                       min(s.start_line) AS start_line, max(s.end_line) AS end_line, min(c.kind) AS kind
+                FROM code_symbols s
+                JOIN chunks c ON c.chunk_id=s.chunk_id
+                JOIN assets a ON a.asset_id=s.asset_id
+                JOIN asset_types t ON t.code=a.asset_type
+                JOIN asset_versions v ON v.version_id=s.version_id
+                WHERE t.parser_type='source_code'
+                  AND ((s.symbol_type='method' AND s.class_name=%s)
+                       OR (s.symbol_type IN ('class', 'interface', 'enum', 'exception_class') AND s.symbol_name=%s))
+                  AND (%s::text IS NULL OR s.package_name=%s)"""
+            + filter_sql
+            + """ GROUP BY a.asset_id, t.parser_type, v.version_id,
+                           s.package_name, s.language, s.file_path, s.symbol_type, s.symbol_name,
+                           COALESCE(c.parent_id, c.chunk_id)
+                  ORDER BY s.package_name, s.file_path, v.version_id, min(s.start_line), s.symbol_name""",
+            (class_name, class_name, package or None, package or None, *filter_values),
+        ).fetchall()
+
+
 def list_question_sources() -> list[dict]:
     """첫 화면의 추천 질문에 사용할 검색 가능한 문서만 조회한다."""
     retrieval = get_settings().retrieval
@@ -419,7 +529,9 @@ def list_question_sources() -> list[dict]:
         ).fetchall()
 
 
-def search_by_uploader(request: UploadSearchRequest) -> dict[str, Any]:
+def search_by_uploader(
+    request: UploadSearchRequest, *, content_version_ids: list[UUID] | None = None,
+) -> dict[str, Any]:
     """업로드 이력과 실제 버전을 연결하고 자산당 최신 일치 결과 한 건을 조회한다."""
     retrieval = get_settings().retrieval
     page_size = min(request.limit, retrieval.max_limit)
@@ -442,8 +554,52 @@ def search_by_uploader(request: UploadSearchRequest) -> dict[str, Any]:
         else:
             cursor_filter = f"WHERE (uploaded_at, asset_id) {comparison} (%s, %s)"
     # LIKE 메타문자는 부서명이나 파일명에 포함된 리터럴로 검색한다.
-    escaped_term = request.search_term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    pattern = f"%{escaped_term}%"
+    matches = []
+    match_params = []
+    search_terms = request.search_terms
+    literal_content = request.include_content and request.literal_alternatives
+    employee_match = "u.employee_id ILIKE %s" if request.literal_alternatives else "lower(u.employee_id)=lower(%s)"
+    for term in search_terms:
+        escaped_term = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pattern = f"%{escaped_term}%"
+        term_filter = f"""{employee_match} OR u.employee_name ILIKE %s
+                          OR u.department ILIKE %s OR u.upper_department ILIKE %s
+                          OR v.source_filename ILIKE %s"""
+        match_params.extend((pattern if request.literal_alternatives else term, pattern, pattern, pattern, pattern))
+        if literal_content:
+            term_filter += """ OR EXISTS (
+                SELECT 1 FROM chunks c
+                WHERE c.asset_id=a.asset_id AND c.version_id=v.version_id
+                  AND strpos(lower(c.display_content), lower(%s)) > 0
+            )"""
+            match_params.append(term)
+        matches.append(f"({term_filter})")
+    # 파이프로 이어진 각 검색어의 결과 집합을 교차한다.
+    match_filter = " AND ".join(matches)
+    if content_version_ids:
+        match_filter = f"({match_filter}) OR v.version_id=ANY(%s::uuid[])"
+        match_params.append(content_version_ids)
+    excerpt_column = ""
+    excerpt_join = ""
+    excerpt_params: tuple = ()
+    if literal_content:
+        excerpt_column = ", matched_body.matched_excerpt"
+        excerpt_join = """LEFT JOIN LATERAL (
+                   SELECT jsonb_build_object(
+                       'excerpt', substring(c.display_content FROM greatest(hit.start_at - 80, 1) FOR 400),
+                       'page_start', c.page_start, 'page_end', c.page_end,
+                       'line_start', c.line_start, 'line_end', c.line_end, 'heading_path', c.heading_path
+                   ) AS matched_excerpt
+                   FROM chunks c
+                   CROSS JOIN LATERAL (
+                       SELECT min(nullif(strpos(lower(c.display_content), lower(clue.value)), 0)) AS start_at
+                       FROM unnest(%s::text[]) AS clue(value)
+                   ) hit
+                   WHERE c.asset_id=result_page.asset_id AND c.version_id=result_page.version_id
+                     AND hit.start_at IS NOT NULL
+                   ORDER BY c.chunk_seq LIMIT 1
+               ) matched_body ON true"""
+        excerpt_params = (search_terms,)
     with connect() as conn:
         rows = conn.execute(
             f"""WITH matches AS (
@@ -462,11 +618,7 @@ def search_by_uploader(request: UploadSearchRequest) -> dict[str, Any]:
                      AND (%s::text IS NULL OR a.asset_type=%s)
                      AND (%s OR v.is_current)
                      AND (%s OR v.lifecycle_status='approved')
-                     AND (lower(u.employee_id)=lower(%s)
-                          OR u.employee_name ILIKE %s
-                          OR u.department ILIKE %s
-                          OR u.upper_department ILIKE %s
-                          OR v.source_filename ILIKE %s)
+                     AND ({match_filter})
                      AND (%s::date IS NULL OR
                           u.created_at >= (%s::date::timestamp AT TIME ZONE 'Asia/Seoul'))
                      AND (%s::date IS NULL OR
@@ -479,20 +631,22 @@ def search_by_uploader(request: UploadSearchRequest) -> dict[str, Any]:
                    ORDER BY {order_by}
                    LIMIT %s
                )
-               SELECT result_page.*, preview.content
+               SELECT result_page.*, preview.content{excerpt_column}
                FROM result_page
                LEFT JOIN LATERAL (
                    SELECT left(c.display_content, 600) AS content FROM chunks c
                    WHERE c.version_id=result_page.version_id ORDER BY c.chunk_seq LIMIT 1
                ) preview ON true
+               {excerpt_join}
                ORDER BY {order_by}""",
             (
                 request.asset_type, request.asset_type,
                 not retrieval.current_versions_only, not retrieval.approved_versions_only,
-                request.search_term, pattern, pattern, pattern, pattern,
+                *match_params,
                 request.registered_from, request.registered_from,
                 request.registered_to, request.registered_to,
                 *cursor_params, page_size + 1,
+                *excerpt_params,
             ),
         ).fetchall()
     results = rows[:page_size]
@@ -520,6 +674,7 @@ def search(
     document_version_id: UUID | None = None,
     exclude_asset_id: UUID | None = None,
     scoped_version_ids: list[UUID] | None = None,
+    document_lookup: DocumentLookupRequest | None = None,
 ) -> list[dict]:
     """검색 후보를 생성·융합하고 화면/LLM이 사용할 근거 메타데이터를 반환한다."""
     if scoped_version_ids == []:
@@ -528,10 +683,24 @@ def search(
     retrieval = settings.retrieval
     limit = limit or retrieval.default_limit
     limit = min(limit, retrieval.max_limit)
-    filter_sql, filter_values = _filters(
-        asset_type, system_name, vendor, product, include_obsolete,
-        document_version_id, exclude_asset_id, scoped_version_ids,
+    if document_lookup is not None:
+        filter_sql, filter_values = document_lookup_filters(document_lookup)
+    else:
+        filter_sql, filter_values = _filters(
+            asset_type, system_name, vendor, product, include_obsolete,
+            document_version_id, exclude_asset_id, scoped_version_ids,
+        )
+    preferred_asset_ids = (
+        list(dict.fromkeys(preferred_asset_ids or []))[:5]
+        if document_version_id is None and scoped_version_ids is None else []
     )
+    if target := requested_method(query):
+        exact_results = _exact_method_results(
+            target, filter_sql, filter_values, preferred_asset_ids, limit,
+        )
+        if exact_results:
+            return exact_results
+
     # 원격 embedding은 DB 연결을 대여하기 전에 끝낸다. 모델 서버 지연이 PostgreSQL
     # connection 점유 시간으로 이어지지 않는다.
     query_vector = np.asarray(embed([query])[0], dtype=np.float32)
@@ -549,10 +718,6 @@ def search(
         # 직전 답변 문서를 별도 검색 범위로 한 번 더 실행해 RRF에 soft boost를 준다.
         # 전체 lane도 항상 남기므로 새로운 시스템명·문서명이 명확한 질문은 전역 결과가
         # 우선할 수 있고, "그 문서의 재기동 방법" 같은 후속 질문은 이전 문서가 앞선다.
-        preferred_asset_ids = (
-            list(dict.fromkeys(preferred_asset_ids or []))[:5]
-            if document_version_id is None and scoped_version_ids is None else []
-        )
         if preferred_asset_ids:
             preferred_sql, preferred_values = _preferred_filters(
                 filter_sql, filter_values, preferred_asset_ids
@@ -579,6 +744,13 @@ def search(
         by_id = _fetch_candidates(conn, ranked)
     ranked = [chunk_id for chunk_id in ranked if chunk_id in by_id]
 
+    if document_lookup is not None:
+        # 청크가 많은 문서 한 건이 결과를 채우지 않도록 자산별 대표 근거를 사용한다.
+        by_asset: dict[Any, str] = {}
+        for chunk_id in ranked:
+            by_asset.setdefault(by_id[chunk_id]["asset_id"], chunk_id)
+        ranked = list(by_asset.values())
+
     # 로컬 reranker도 DB connection을 반환한 후 실행한다.
     ranked, rerank_scores = _rerank_candidates(
         query, ranked, by_id, limit, settings
@@ -586,7 +758,7 @@ def search(
     selected = ranked[:limit]
 
     neighbors: dict[str, str] = {}
-    if retrieval.expand_neighbors and selected:
+    if retrieval.expand_neighbors and selected and document_lookup is None:
         with connect() as conn:
             neighbors = _fetch_neighbor_content(conn, by_id, selected, document_version_id, scoped_version_ids)
 

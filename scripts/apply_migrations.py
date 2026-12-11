@@ -27,6 +27,8 @@ MIGRATIONS = (
     ROOT / "sql" / "011_upload_audit_quick_search_indexes.sql",
     ROOT / "sql" / "012_named_incident_templates.sql",
     ROOT / "sql" / "013_asset_types.sql",
+    ROOT / "sql" / "014_document_lookup_indexes.sql",
+    ROOT / "sql" / "015_version_comparisons.sql",
 )
 
 

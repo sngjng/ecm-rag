@@ -1,13 +1,24 @@
 """OpenWebUI/내부 서비스가 호출할 PostgreSQL hybrid search endpoint."""
 from fastapi import APIRouter, Depends
 from service.dependencies import authorize, authorize_document_management
+from service.document_lookup import lookup_documents
 from service.markdown_viewer import add_markdown_previews
 from service.repositories import asset_types
-from service.schemas import SearchRequest, UploadSearchRequest
+from service.schemas import DocumentLookupRequest, SearchRequest, UploadSearchRequest
 from service.search import list_question_sources, search, search_by_uploader
 
 
 router = APIRouter(prefix="/search", tags=["search"], dependencies=[Depends(authorize)])
+
+
+@router.get("/document-types")
+def lookup_document_types():
+    return {"items": asset_types.list_types(include_archived=True)}
+
+
+@router.post("/documents")
+def find_documents(request: DocumentLookupRequest):
+    return lookup_documents(request)
 
 
 @router.get("/question-sources")
@@ -17,7 +28,22 @@ def question_sources():
 
 @router.post("/uploads", dependencies=[Depends(authorize_document_management)])
 def query_uploads(request: UploadSearchRequest):
-    response = search_by_uploader(request)
+    if request.include_content and not request.literal_alternatives:
+        content = lookup_documents(DocumentLookupRequest(
+            query=request.search_term, asset_type=request.asset_type,
+            registered_from=request.registered_from, registered_to=request.registered_to,
+        ), include_catalog_matches=False)
+        candidates = {item["version_id"]: item for item in content["results"]}
+        response = search_by_uploader(request, content_version_ids=list(candidates))
+        for item in response["results"]:
+            match = candidates.get(item["version_id"], {})
+            if match.get("excerpt"):
+                item["matched_excerpt"] = {key: match.get(key) for key in (
+                    "excerpt", "page_start", "page_end", "line_start", "line_end", "heading_path",
+                )}
+        response["content_search_unavailable"] = content.get("content_search_unavailable", False)
+    else:
+        response = search_by_uploader(request)
     add_markdown_previews(response["results"])
     return response
 

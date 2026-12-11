@@ -399,20 +399,9 @@ docker exec ecm-rag-it-postgres \
   -f /tmp/001_pgvector.sql
 ```
 
-기존 `001_pgvector.sql`만 적용된 DB를 업그레이드할 때만 다음 migration을 추가 적용합니다.
-신규 DB에는 중복 적용할 필요가 없습니다.
-
-```bash
-docker cp \
-  sql/002_session_auth_audit.sql \
-  ecm-rag-it-postgres:/tmp/002_session_auth_audit.sql
-
-docker exec ecm-rag-it-postgres \
-  psql -v ON_ERROR_STOP=1 \
-  -U ragtest \
-  -d ragdb \
-  -f /tmp/002_session_auth_audit.sql
-```
+Python 가상환경과 테스트 DB 접속 설정을 준비한 뒤 `bin/start.sh`를 실행하면
+`002_session_auth_audit.sql`부터 `015_version_comparisons.sql`까지 증분 스키마가 적용됩니다.
+앱을 직접 실행하는 경우에는 같은 `RAG_PROFILE`과 `RAG_DB_DSN`으로 `python -m scripts.apply_migrations`를 먼저 실행합니다.
 
 확장과 테이블 확인:
 
@@ -713,15 +702,18 @@ queued → processing → completed
 ```
 
 문서조회에서 고유 문구로 먼저 검색한 뒤 같은 대화에서 인용 번호나 등록일을 지정합니다.
-로그인한 업로더 또는 관리자는 문서 관리의 **통합검색**에서 원본 파일명으로 검색하고
-열 제목의 정렬을 확인할 수 있습니다. [화면별 상세 사용법](USER_GUIDE.md)
+로그인한 업로더 또는 관리자는 문서관리의 **통합검색**에서 원본 파일명과 등록자 정보를 `|`로 묶어 조회하고,
+**문서내용 포함검색**과 열 정렬을 확인할 수 있습니다. 유사 파일명을 같은 자산의 새 버전으로 등록한 뒤
+문서관리의 **버전 비교**를 확인합니다. 대형 JAR의 비교 작업에는 `015_version_comparisons.sql`이 필요합니다.
+`bin/start.sh`가 적용하는 증분 SQL과 별도로, `prod` 전용 업로드 경로 이전 SQL은 테스트에서 실행하지 않습니다.
+[화면별 상세 사용법](USER_GUIDE.md)
 
 로그분석과 템플릿 저장소는 `007_incident_guide_template.sql`,
 `008_incident_timestamp_template.sql`, `012_named_incident_templates.sql`을 사용합니다.
 `bin/start.sh` 또는 `python -m scripts.apply_migrations`가 기존 DB에 이를 자동 적용합니다.
 인증 사용자는 로그 분석을 실행하고 템플릿을 선택할 수 있습니다. 등록·수정은
 관리자 페이지의 **템플릿 관리**에서 수행합니다.
-분석에 사용한 PostgreSQL/pgvector 청크는 화면이나 API 응답에 표시되지 않습니다.
+로그와 일치한 소스코드 발췌는 분석 결과의 접힌 **소스코드 근거** 영역을 펼쳐 확인합니다.
 
 검색 API 확인:
 

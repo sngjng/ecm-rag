@@ -19,15 +19,15 @@ PostgreSQL 테이블과 worker 처리로 연결되는지 설명합니다. 화면
 - DB repository: `service/repositories/assets.py`, `service/repositories/jobs.py`
 - 비동기 처리: `service/worker.py`
 - 검색 처리: `service/search.py`
+- 검색 단서와 추천 검증: `service/search_intent.py`, `service/routes/chat.py`
+- 버전 비교: `service/document_comparison.py`, `sql/015_version_comparisons.sql`, `web/assets/version-comparison.js`
 - 공통 답변/후속 검색 범위/스택트레이스 분석: `service/answering.py`,
   `service/followup_scope.py`, `service/stacktrace.py`
 - DB 스키마: `sql/001_pgvector.sql`
 - 장애 해결 템플릿 migration: `sql/007_incident_guide_template.sql`,
   `sql/008_incident_timestamp_template.sql`, `sql/012_named_incident_templates.sql`
 
-RAG는 ECM 문서를 자산화한 뒤 찾고 재사용하기 위한 검색 계층입니다. 화면의 주 업무는
-보험약관 질의응답이 아니라 ECM 자산의 원본, 버전, 메타데이터와 처리 이력을 등록하는
-것입니다.
+RAG는 ECM 자산의 원본, 버전, 메타데이터와 처리 이력을 등록하고 검색·재사용하기 위한 계층입니다.
 
 현재는 `RAG_AUTH_ENABLED=false`인 임시 모드가 기본이며 첫 화면 `/`이
 `spl_upload.html`을 반환합니다. 공통 `authorize()`는 세션 대신 임시 사용자 정보를
@@ -124,10 +124,9 @@ Version/Job과 같은 트랜잭션으로 기록합니다.
 | 보안등급 | `security_level` | `rag.assets.security_level` | 접근통제 연계를 위한 분류 |
 
 Asset ID는 화면 입력 항목이 아닙니다. 서버가 동일 파일 SHA-256, 저장소 경로, 파일명 또는
-제목이 정확히 일치할 때만 기존 문서 후보를 반환합니다. 비슷한 제목만으로는 후보로
-판정하지 않습니다. 사용자가 후보를 선택하면
-화면이 `confirmed_asset_id`를 내부적으로 전송하고 Version만 추가합니다. 별도 신규 문서를
-선택하거나 후보가 없으면 `assets.create_asset()`이 새 UUID를 생성합니다.
+제목이 정확히 일치할 때 기존 문서 후보를 반환합니다. 일반 후보가 없으면 비슷한 원본 파일명을
+**유사 문서 확인** 목록으로 반환합니다. 같은 자산유형의 후보 한 건을 선택하면 해당 자산에 Version을 추가합니다.
+별도 신규 문서를 선택하거나 후보가 없으면 `assets.create_asset()`이 새 UUID를 생성합니다.
 
 ### 3.3 업무 메타데이터 영역
 
@@ -200,6 +199,11 @@ Content-Type: multipart/form-data
 `confirmed_asset_id` 또는 `duplicate_action=new_asset`으로 다시 전송합니다. 동일한
 파일 내용이 이미 등록된 후보에는 중복 Version을 만들 수 없습니다.
 
+유사 파일명만 감지하면 `409`와 `similar_filename_confirmation_required`가 반환됩니다.
+**선택 문서의 새 버전으로 등록**은 `duplicate_action=new_similar_version`, `confirmed_asset_id`,
+`confirmed_similar_version_id`를 보냅니다. 서버는 자산유형과 대상 버전을 재검증합니다. 유지하거나 삭제한 뒤
+별도로 등록하는 경우에는 `confirm_similar`를 사용하고, 삭제할 버전만 `replace_version_ids`로 보냅니다.
+
 정상 응답은 처리 완료가 아니라 접수 완료입니다.
 
 ```json
@@ -269,6 +273,8 @@ Cookie: ecm_rag_session={HttpOnly session}
 | PATCH | `/api/v1/assets/{asset_id}` | 전달한 필드만 수정 | `200` |
 | DELETE | `/api/v1/assets/{asset_id}` | soft delete 및 진행 작업 취소 | `204` |
 | GET | `/api/v1/assets/{asset_id}/versions` | 버전 이력 조회 | 내부 `source_path` 제외 |
+| POST | `/api/v1/assets/{asset_id}/version-comparisons` | 두 버전 비교 | 로그인한 업로더·관리자, 즉시 완료 `200` 또는 대형 JAR 대기 `202` |
+| GET | `/api/v1/assets/{asset_id}/version-comparisons/{comparison_id}` | 비교 상태·결과 조회 | 로그인한 업로더·관리자 |
 | GET | `/api/v1/assets/{asset_id}/versions/{version_id}/download` | 등록 원본 다운로드 | 업로드 루트 경로 검증 |
 | GET | `/api/v1/assets/{asset_id}/versions/{version_id}/download/markdown` | 문서 자산의 변환 Markdown 다운로드 | 문서 외 유형 `400`; 보존 MD 우선, 없으면 저장 청크로 생성 |
 | GET | `/api/v1/assets/{asset_id}/versions/{version_id}/markdown` | 문서 Markdown 웹 뷰어 데이터 | 안전한 HTML과 제목·파일·버전 metadata; 문서 외 유형 `400` |
@@ -401,18 +407,37 @@ JSON 요청의 `include_chunks`는 응답에 검색 근거를 포함할지 결�
 `chunks_included=false`를 반환합니다. `generation_status`, `notices`, 스택트레이스 분석은
 두 방식 모두 유지됩니다.
 
-### 6.1 장애 로그 해결 가이드
+### 6.1 문서관리 통합검색과 버전 비교
+
+`POST /api/v1/search/uploads`의 `search_term`은 팀명·상위부서명·등록자 사번과 이름·원본 파일명을 조회합니다.
+`|`로 구분한 최대 4개 단서를 같은 문서에 모두 적용합니다. `include_content=true`이면 다중 단서는 저장 본문도
+문자열로 비교하고, 단일 단서는 기존 의미 검색 후보를 결합할 수 있습니다. `asset_type`, 등록일 범위, 열 정렬 및
+커서 페이지 이동을 지원합니다. **질문하기**로 선택한 버전은 문서조회 API의 `document_version_id`로 전달됩니다.
+
+**버전 비교** 요청에는 `before_version_id`와 `after_version_id`를 지정합니다. 일반 문서의 문단·조항이나
+저장된 JAR 심볼을 비교해 추가·삭제·수정 건수와 전후 발췌를 반환합니다. 대형 JAR는 `comparison_id`로 상태를
+조회합니다. 창을 닫아도 서버 작업은 계속되며, 같은 버전 쌍으로 다시 요청하면 저장된 결과를 확인할 수 있습니다.
+
+### 6.2 추천 질문과 검색 해석
+
+첫 화면 추천은 `GET /api/v1/search/question-sources`로 후보 자료를 얻고 `POST /api/v1/chat/verify-questions`로
+검증합니다. 답변 뒤 추천은 `POST /api/v1/chat/followup-questions`에서 생성·검증합니다. 화면에 표시한 추천을
+그대로 보내면 검색에 사용한 단서를 `suggested_search_query`로 전송합니다. `search_intent`는 최종 검색 질문과
+표시용 단서를 담고, `search_scope`는 실제 적용한 범위와 대상 문서를 담습니다.
+
+### 6.3 장애 로그 해결 가이드
 
 `incident_guide.html`은 `POST /api/v1/incident-guide/analyze`에 최대 1,000,000자의
 `log_text`, 선택 질문, 최근 대화와 검색 제한을 보냅니다. `service/log_guidance.py`가 오류
 의심 행 주변, 오류 코드, 예외, 최하위 원인과 애플리케이션 프레임을 추출하고
 `service/search.py`가 관련 문서·로그·Java 심볼을 검색합니다. 입력 로그의 핵심 구간과
-검색 결과는 `service/incident_guidance.py`에서 관리자 템플릿과 함께 LLM 문맥으로만
+검색 결과는 `service/incident_guidance.py`에서 관리자 템플릿과 함께 LLM 문맥으로
 조립됩니다.
 
 응답은 `answer`, `generation_status`, 입력 로그의 구조화 `analysis`, 디컴파일 안내
-`notices`와 화면 도식용 `diagram`을 포함합니다. 검색 결과 배열, 청크 원문, 내부 문서명과 순위는 화면/API에
-반환하지 않습니다. `GET /api/v1/incident-guide/template`은 인증 사용자가 읽을 수 있고,
+`notices`와 화면 도식용 `diagram`을 포함합니다. 실제 로그와 일치한 소스코드 발췌와 주석은 `source_evidence`로
+반환되어 화면의 기본 접힘 영역에 표시됩니다. Word에는 가이드 본문이 포함됩니다.
+`GET /api/v1/incident-guide/template`은 인증 사용자가 읽을 수 있고,
 `PUT`은 `authorize_admin`을 통과한 관리자만 사용할 수 있습니다.
 
 ## 7. 유형별 worker 처리
@@ -420,7 +445,9 @@ JSON 요청의 `include_chunks`는 응답에 검색 근거를 포함할지 결�
 | Asset 유형/확장자 | 파서 | 주요 산출물 |
 |---|---|---|
 | document `.pdf` | Docling + 표 정규화 | docling.json, canonical.json, markdown, chunks |
-| document `.docx` | python-docx | 문단·표 행 청크 |
+| document·incident `.docx` | python-docx | 문단·표 행 청크 |
+| document·incident `.doc/.xls/.ppt` | LibreOffice 변환 후 Office 파서 | 문단·표·슬라이드 청크 |
+| document·incident `.xlsx/.pptx` | openpyxl·python-pptx | 시트·슬라이드 청크 |
 | document `.txt/.md` | 텍스트 파서 | 문단 기반 청크 |
 | incident `.txt/.md` | 장애 필드 파서 | 증상·원인·조치·결과 구조화 |
 | error_trace `.log/.txt` | 로그/스택 파서 | 오류 이벤트, 코드, stack frame |
@@ -440,8 +467,9 @@ JSON 요청의 `include_chunks`는 응답에 검색 근거를 포함할지 결�
 | `login.py` 로드 실패 | `503` | 설정된 모듈 경로와 `login_call()` 구현 확인 |
 | 허용하지 않은 유형·확장자 | `422` | Asset 유형과 파일 확장자 확인 |
 | 빈 파일 | `422` | 원본 파일 확인 |
-| 용량 초과 | `413` | profile의 `max_upload_mb`와 파일 크기 확인 |
+| 용량 초과 | `413` | nginx HTML 응답은 `client_max_body_size`, 앱 JSON 응답은 `max_upload_mb` 확인 |
 | 기존 문서 후보 발견 | `409` + `duplicate_confirmation_required` | 새 버전 또는 별도 신규 문서 선택 |
+| 유사 파일명 감지 | `409` + `similar_filename_confirmation_required` | 같은 유형 한 건을 새 버전으로 연결하거나 별도 등록 선택 |
 | 확인 대상 Asset 불일치 | `409` | 후보를 다시 조회한 뒤 선택 |
 | 동일 원본 SHA-256 중복 | `409` | 기존 버전 확인 |
 | DB 준비 안 됨 | `/health/ready` `503` | PostgreSQL/DSN/스키마 확인 |

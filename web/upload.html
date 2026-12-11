@@ -1031,6 +1031,7 @@
       }
       .duplicate-dialog__actions {
         display: flex;
+        flex-wrap: wrap;
         justify-content: flex-end;
         gap: 9px;
         padding: 18px 28px;
@@ -1322,6 +1323,10 @@
                   placeholder="예: 전자결재"
                 />
               </div>
+              <div class="field" id="incident-date-field" hidden>
+                <label for="incident-date">장애 발생일</label>
+                <input name="incident_occurred_on" id="incident-date" type="date" disabled />
+              </div>
               <div class="field">
                 <label for="service-name">서비스명</label
                 ><input
@@ -1447,7 +1452,7 @@
                 name="file"
                 id="file"
                 required
-                accept=".pdf,.pptx,.xlsx,.docx,.txt,.md,.log,.py,.java,.jar,.sql,.js,.sh,.yml,.yaml"
+                accept=".pdf,.ppt,.pptx,.xls,.xlsx,.doc,.docx,.txt,.md,.log,.py,.java,.jar,.sql,.js,.sh,.yml,.yaml"
               />
               <div id="drop-prompt">
                 <span class="dropzone__icon" aria-hidden="true">
@@ -1465,7 +1470,7 @@
                   파일을 끌어놓거나 <span>찾아보기</span>
                 </p>
                 <p id="file-guidance" class="dropzone__caption">
-                  PDF, PPTX, XLSX, DOCX, TXT, Markdown · 최대 10 MB
+                  PDF, PPT/PPTX, XLS/XLSX, DOC/DOCX, TXT, Markdown · 최대 10 MB
                 </p>
               </div>
               <div id="file-selected" class="file-selected">
@@ -1712,6 +1717,9 @@
           <button id="create-separate" class="dialog-button" type="button">
             별도 신규 문서
           </button>
+          <button id="confirm-similar-version" class="dialog-button dialog-button--primary" type="button" hidden disabled>
+            선택 문서의 새 버전으로 등록
+          </button>
           <button
             id="confirm-version"
             class="dialog-button dialog-button--primary"
@@ -1759,6 +1767,7 @@
       const candidateList = document.querySelector("#candidate-list");
       const duplicateNotice = document.querySelector("#duplicate-notice");
       const confirmVersionButton = document.querySelector("#confirm-version");
+      const confirmSimilarVersionButton = document.querySelector("#confirm-similar-version");
       let duplicateCandidates = [];
       let similarConfirmation = false;
       const duplicateTitle = document.querySelector("#duplicate-title");
@@ -2008,6 +2017,9 @@
         const type = uploadTypes.get(assetType.value);
         if (!type) return;
         const isSourceCode = type.parser_type === "source_code";
+        const isIncident = type.parser_type === "incident";
+        document.querySelector("#incident-date-field").hidden = !isIncident;
+        document.querySelector("#incident-date").disabled = !isIncident;
         repository.required = isSourceCode;
         repositoryRequired.hidden = !isSourceCode;
         sourceFields.classList.toggle("is-optional", !isSourceCode);
@@ -2087,6 +2099,9 @@
       async function readResponse(response) {
         const contentType = response.headers.get("content-type") || "";
         if (contentType.includes("application/json")) return response.json();
+        if (response.status === 413) {
+          return { detail: "파일이 프록시의 업로드 용량 제한을 초과했습니다. 관리자에게 nginx의 client_max_body_size 설정을 확인해 달라고 요청하세요." };
+        }
         return { detail: (await response.text()) || `HTTP ${response.status}` };
       }
 
@@ -2099,13 +2114,22 @@
         );
       }
 
+      function selectedSimilarVersionCandidate(versions = selectedReplacementVersions()) {
+        if (versions.length !== 1) return null;
+        return duplicateCandidates.find((candidate) =>
+          candidate.current_version_id === versions[0] && candidate.asset_type === assetType.value
+        );
+      }
+
       function updateDuplicateAction() {
         if (similarConfirmation) {
-          const count = selectedReplacementVersions().length;
-          confirmVersionButton.disabled = count === 0;
-          duplicateNotice.textContent = count
-            ? `선택한 ${count}건은 새 문서 접수 시 논리 삭제되고 문서조회에서 제외됩니다.`
-            : "삭제할 문서만 체크하세요. 기존 문서를 유지하고 새 문서를 등록할 수도 있습니다.";
+          const versions = selectedReplacementVersions();
+          const canAddVersion = Boolean(selectedSimilarVersionCandidate(versions));
+          confirmVersionButton.disabled = versions.length === 0;
+          confirmSimilarVersionButton.disabled = !canAddVersion;
+          duplicateNotice.textContent = canAddVersion
+            ? "새 버전으로 등록하면 선택한 문서의 이력에 연결됩니다. 삭제 후 등록을 누르면 선택한 문서가 삭제됩니다."
+            : "새 버전으로 등록하려면 같은 자산유형의 문서 한 건을 선택하세요. 삭제 후 등록은 선택한 문서를 삭제합니다.";
           return;
         }
         const candidate = selectedCandidate();
@@ -2128,7 +2152,9 @@
           ? "기 등록된 문서 중 유사하다고 판단되는 문서 리스트 입니다."
           : originalDuplicateDescription;
         candidateList.setAttribute("role", similar ? "group" : "radiogroup");
-        candidateList.setAttribute("aria-label", similar ? "삭제할 유사 문서 선택" : "기존 문서 후보");
+        candidateList.setAttribute("aria-label", similar ? "유사 문서 선택" : "기존 문서 후보");
+        confirmSimilarVersionButton.hidden = !similar;
+        confirmVersionButton.classList.toggle("dialog-button--primary", !similar);
         createSeparateButton.textContent = similar ? "기존 문서 유지 후 등록" : "별도 신규 문서";
         confirmVersionButton.textContent = similar ? "선택 문서 삭제 후 등록" : "새 버전으로 등록";
         duplicateCandidates = candidates;
@@ -2213,6 +2239,7 @@
         duplicateAction = "check",
         confirmedAssetId = "",
         replaceVersionIds = [],
+        confirmedSimilarVersionId = "",
       ) {
         if (!uploadTypes.has(assetType.value) || !form.reportValidity()) return;
         if (!showSelectedFile(fileInput.files[0])) return;
@@ -2229,7 +2256,9 @@
         renderStatus("uploading");
 
         const body = new FormData(form);
+        if (!body.get("incident_occurred_on")) body.delete("incident_occurred_on");
         body.set("duplicate_action", duplicateAction);
+        if (confirmedSimilarVersionId) body.set("confirmed_similar_version_id", confirmedSimilarVersionId);
         for (const versionId of replaceVersionIds) body.append("replace_version_ids", versionId);
         if (confirmedAssetId) body.set("confirmed_asset_id", confirmedAssetId);
 
@@ -2340,6 +2369,10 @@
         });
       createSeparateButton.addEventListener("click", () => {
         submitUpload(similarConfirmation ? "confirm_similar" : "new_asset");
+      });
+      confirmSimilarVersionButton.addEventListener("click", () => {
+        const candidate = similarConfirmation && selectedSimilarVersionCandidate();
+        if (candidate) submitUpload("new_similar_version", candidate.asset_id, [], candidate.current_version_id);
       });
       confirmVersionButton.addEventListener("click", () => {
         if (similarConfirmation) {

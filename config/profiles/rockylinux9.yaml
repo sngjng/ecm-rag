@@ -80,6 +80,7 @@ models:
     top_k: 10
 
 solutions:
+  legacy_office_command: "${RAG_LEGACY_OFFICE_COMMAND:-soffice}"
   document_parser: docling
   ocr: easyocr
   easyocr_device: "${RAG_EASYOCR_DEVICE:-cpu}"
@@ -115,8 +116,8 @@ ingestion:
     enabled: true
     max_candidates: 5
   allowed_extensions:
-    document: [.pdf, .pptx, .xlsx, .docx, .txt, .md]
-    incident: [.txt, .md]
+    document: [.pdf, .ppt, .pptx, .xls, .xlsx, .doc, .docx, .txt, .md]
+    incident: [.pdf, .ppt, .pptx, .xls, .xlsx, .doc, .docx, .txt, .md]
     error_trace: [.log, .txt]
     source_code: [.py, .java, .jar, .sql, .js, .sh, .yml, .yaml]
 

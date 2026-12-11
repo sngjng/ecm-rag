@@ -1181,11 +1181,31 @@
 
       .answer-intent {
         margin: 0 0 10px;
-        padding: 7px 10px;
-        border-inline-start: 2px solid var(--primary);
+        padding: 12px 14px;
+        border: 1px solid var(--line);
+        border-radius: 10px;
         background: var(--surface-soft);
         font-size: calc(12px * var(--reading-scale));
       }
+
+      .answer-intent__title { display: block; margin-bottom: 8px; color: var(--text); }
+      .answer-intent__tags {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin: 0 0 8px;
+        padding: 0;
+        list-style: none;
+      }
+      .answer-intent__tags li {
+        padding: 3px 7px;
+        border: 1px solid #ff9e1b;
+        border-radius: 6px;
+        color: #00205b;
+        background: #ff9e1b;
+        overflow-wrap: anywhere;
+      }
+      .answer-intent > .answer-intent__scope { margin-top: 6px; color: var(--muted); }
 
       .answer-intent__sources {
         margin-top: 6px;
@@ -1260,7 +1280,7 @@
       }
 
       .font-size-dialog .new-chat-action,
-      .font-size-trigger {
+      .button-compact {
         min-height: 36px;
         font-size: 13px;
       }
@@ -1550,6 +1570,16 @@
         white-space: nowrap;
       }
 
+      .question-scope {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 8px;
+        font-size: 13px;
+        color: var(--primary-strong);
+      }
+
       @media (max-width: 680px) {
         .topbar__inner {
           min-height: 60px;
@@ -1754,7 +1784,7 @@
           <section class="hero">
             <div class="hero__heading">
               <h1 class="page-title">어떤 문서를 찾으시나요?</h1>
-              <button id="font-size-trigger" class="new-chat-action font-size-trigger" type="button" aria-haspopup="dialog" aria-controls="font-size-dialog">글자 크기</button>
+              <button id="font-size-trigger" class="new-chat-action button-compact" type="button" aria-haspopup="dialog" aria-controls="font-size-dialog">글자 크기</button>
             </div>
             <dl
               id="asset-summary"
@@ -1842,6 +1872,10 @@
 
         <div class="workspace__composer">
           <form id="search-form" class="prompt-panel">
+            <div id="question-scope" class="question-scope" hidden>
+              <span id="question-scope-label"></span>
+              <button id="question-scope-clear" type="button" class="new-chat-action button-compact">문서 선택 해제</button>
+            </div>
             <div id="suggested-questions" class="suggested-questions" role="group" aria-label="추천 질문"></div>
             <label class="assistive-status" for="query">문서 검색 질문</label>
             <textarea
@@ -1957,6 +1991,7 @@
       const suggestedQuestions = document.querySelector("#suggested-questions");
       let starterQuestions = [];
       let suggestedDraft = null;
+      let selectedDocument = null;
       let followupRequest = null;
       const generatedFollowups = new WeakMap();
       const fontSizeDialog = document.querySelector("#font-size-dialog");
@@ -2159,6 +2194,7 @@
         followupRequest?.abort();
         const chat = savedChats.get(id);
         activeChat = chat ? { ...chat, id } : null;
+        selectQuestionDocument(chat?.selectedDocument || null);
         suggestedDraft = null;
         closeDiagramLightbox();
         conversation.replaceChildren(welcomeMessage.cloneNode(true));
@@ -2172,7 +2208,7 @@
           renderDocumentDiagram(turn.answerDiagram, lastAnswer);
         }
         if (chat) {
-          renderResults(Array.isArray(chat.results) ? chat.results : [], Boolean(chat.turns.at(-1).pendingScopeQuery));
+          renderResults(Array.isArray(chat.results) ? chat.results : []);
           refreshFollowupQuestions();
           if (chat.turns.at(-1).status === "out_of_scope") resultsCount.textContent = "관련 문서 없음";
           lastAnswer.scrollIntoView({ block: "nearest" });
@@ -2224,6 +2260,7 @@
             content: result.content?.slice(0, 1500),
           })),
           preferredAssetIds,
+          selectedDocument: selectedDocument,
         };
         persistChat(id, chat);
         renderChatHistory();
@@ -2326,7 +2363,15 @@
         const user = await response.json();
         window.workspaceNavigation.setUser(user);
         initializeChatHistory(user);
+        const documentLink = new URLSearchParams(window.location.hash.slice(1));
+        const versionId = documentLink.get("document_version_id");
+        if (versionId && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(versionId)) {
+          selectQuestionDocument({ version_id: versionId, title: documentLink.get("document_title")?.slice(0, 300) || "선택한 문서" });
+          window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+          queryInput.focus();
+        }
         setLoading(false);
+        if (!activeChat && !selectedDocument) renderSuggestedQuestions();
         renderChatHistory();
       }
 
@@ -2494,17 +2539,45 @@
         return citedSources;
       }
 
-      function renderAnswerIntent(question, citedSources, searchScope) {
+      function renderAnswerIntent(question, citedSources, searchScope, searchIntent) {
         const intent = document.createElement("div");
         intent.className = "answer-intent";
+        const heading = document.createElement("strong");
+        heading.className = "answer-intent__title";
+        heading.textContent = "이렇게 이해했어요";
+        intent.append(heading);
+        if (Array.isArray(searchIntent?.hints) && searchIntent.hints.length) {
+          const tags = document.createElement("ul");
+          tags.className = "answer-intent__tags";
+          tags.setAttribute("aria-label", "질문에서 파악한 검색 단서");
+          const grouped = new Map();
+          for (const hint of searchIntent.hints) {
+            if (typeof hint?.label !== "string" || typeof hint.value !== "string" || !hint.value.trim()) continue;
+            const name = hint.label.trim();
+            if (!name) continue;
+            if (!grouped.has(name)) grouped.set(name, new Set());
+            grouped.get(name).add(hint.value.trim());
+          }
+          for (const [name, values] of grouped) {
+            const tag = document.createElement("li");
+            const label = document.createElement("strong");
+            label.textContent = name;
+            tag.append(label, ` · ${Array.from(values).join(", ")}`);
+            tags.append(tag);
+          }
+          if (tags.childElementCount) intent.append(tags);
+        }
         if (question) {
           const prompt = document.createElement("p");
-          prompt.textContent = `이렇게 이해했어요: ${question}`;
+          const label = document.createElement("strong");
+          label.textContent = "최종 검색 질문";
+          prompt.append(label, ` · ${question}`);
           intent.append(prompt);
         }
-        if (Array.isArray(searchScope?.criteria)) {
+        if (Array.isArray(searchScope?.criteria) && searchScope.criteria.length) {
           const criteria = document.createElement("p");
-          criteria.textContent = `검색 범위 · ${searchScope.criteria.join(" · ")}`;
+          criteria.className = "answer-intent__scope";
+          criteria.textContent = `적용한 검색 범위 · ${searchScope.criteria.join(" · ")}`;
           intent.append(criteria);
           if (Array.isArray(searchScope.documents) && searchScope.documents.length) {
             const documents = document.createElement("ul");
@@ -2577,7 +2650,7 @@
         const label = document.createElement("span");
         label.className = "message__label";
         label.textContent = role === "assistant" ? "문서 기반 답변" : "나";
-        const { answerHtml, isSummary, citations, interpretedQuery, metrics, searchScope } = details;
+        const { answerHtml, isSummary, citations, interpretedQuery, metrics, searchScope, searchIntent } = details;
         const rendered = role === "assistant" && typeof answerHtml === "string" && answerHtml.trim();
         const content = document.createElement(rendered || isSummary ? "div" : "p");
         content.className = "message__text";
@@ -2591,8 +2664,9 @@
         }
         bubble.append(label);
         const citedSources = decorateCitations(content, citations);
-        if ((typeof interpretedQuery === "string" && interpretedQuery) || searchScope) {
-          bubble.append(renderAnswerIntent(interpretedQuery, citedSources, searchScope));
+        const searchQuestion = searchIntent?.query || interpretedQuery;
+        if ((typeof searchQuestion === "string" && searchQuestion) || searchScope) {
+          bubble.append(renderAnswerIntent(searchQuestion, citedSources, searchScope, searchIntent));
         }
         bubble.append(content);
         if (metrics && typeof metrics === "object") {
@@ -2805,63 +2879,65 @@
         };
         const topic = topics[source.parser_type || source.asset_type] || "업무 절차와 주의사항";
         const system = source.system_name ? `「${source.system_name}」 관련 ` : "";
-        return `전체 등록 문서에서 ${system}${topic} 관련 자료를 찾아 공통점과 차이점을 정리해줘`;
+        return {
+          text: `전체 등록 문서에서 ${system}${topic} 관련 자료를 찾아 공통점과 차이점을 정리해줘`,
+          search_hint: [source.system_name, topic].filter(Boolean).join(" ").slice(0, 300),
+        };
+      }
+
+      function lookupQuestion(source) {
+        const topics = {
+          document: "작업 전 필수 점검 항목",
+          incident: "같은 장애가 다시 발생했을 때의 최초 조치",
+          error_trace: "문서에 기록된 오류 코드와 발생 위치",
+          source_code: "클래스와 메서드가 정의된 위치",
+        };
+        const topic = topics[source.parser_type || source.asset_type] || "업무를 시작하기 전에 확인할 필수 조건";
+        const system = source.system_name ? `「${source.system_name}」 관련 ` : "";
+        return {
+          text: `${system}${topic} 관련 내용을 찾아 문서명과 위치를 알려줘`,
+          search_hint: [source.system_name, topic].filter(Boolean).join(" ").slice(0, 300),
+        };
+      }
+
+      function verifiedQuestionDrafts(questions) {
+        if (!Array.isArray(questions)) return [];
+        return questions.filter((item) => typeof item?.text === "string" && typeof item.search_query === "string")
+          .slice(0, 3).map((item) => ({ text: item.text, versionId: item.document_version_id, searchQuery: item.search_query }));
       }
 
       async function loadQuestionSources() {
         const response = await fetch("/api/v1/search/question-sources", { credentials: "same-origin" });
         if (!response.ok) return;
         const { items } = await response.json();
-        starterQuestions = items.slice(0, 2).map((source) => ({
-          text: `「${source.title || source.source_filename}」${questionForSource(source)}`,
-          versionId: source.version_id,
-        }));
-        if (items.length === 1) {
-          const source = items[0];
-          starterQuestions.push({
-            text: `「${source.title || source.source_filename}」에서 확인할 사항을 정리해줘`,
-            versionId: source.version_id,
-          });
-        }
-        if (items.length) starterQuestions.push(broadQuestion(items[0]));
-        if (!activeChat?.results?.length && !activeChat?.turns.at(-1)?.pendingScopeQuery) {
+        const [first, second] = items;
+        if (!first) return;
+        const title = (first.title || first.source_filename || "등록 문서").trim().slice(0, 300);
+        const candidates = [
+          { text: `「${title}」${questionForSource(first)}`, document_version_id: first.version_id, search_hint: title.length >= 2 ? title : undefined },
+          lookupQuestion(second || first),
+          broadQuestion(first),
+        ];
+        const check = await fetch("/api/v1/chat/verify-questions", {
+          method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ candidates }),
+        });
+        if (!check.ok) return;
+        const { questions } = await check.json();
+        starterQuestions = verifiedQuestionDrafts(questions);
+        if (!activeChat && !selectedDocument && !searchButton.disabled) {
           renderSuggestedQuestions();
         }
-      }
-
-      function resultQuestions(documents, needsYear) {
-        if (needsYear) {
-          const thisYear = Number(new Intl.DateTimeFormat("en", { year: "numeric", timeZone: "Asia/Seoul" }).format());
-          const resultYears = documents.flat().map((source) => source.registered_date?.slice(0, 4))
-            .filter((year) => /^\d{4}$/.test(year)).sort().reverse();
-          return [...new Set([...resultYears, String(thisYear), String(thisYear - 1), String(thisYear - 2)])]
-            .slice(0, 3).map((year) => `${year}년`);
-        }
-        const sources = documents.map((chunks) => chunks.find(
-          (chunk) => Number.isInteger(chunk.citation_index) && chunk.version_id,
-        )).filter(Boolean);
-        if (!sources.length) return starterQuestions;
-
-        const [first, second] = sources;
-        const reference = `[${first.citation_index}]번 문서`;
-        if (!second) return [
-          `${reference}${questionForSource(first)}`,
-          `${reference}에서 확인할 항목을 알려줘`,
-          broadQuestion(first),
-        ];
-        return [
-          `${reference}${questionForSource(first)}`,
-          "검색 결과 중 가장 최신 문서만 바탕으로 알려줘",
-          broadQuestion(first),
-        ];
       }
 
       async function refreshFollowupQuestions() {
         const turn = activeChat?.turns.at(-1);
         const results = activeChat?.results || [];
         if (turn?.status !== "completed" || !results.length) return;
-        if (generatedFollowups.has(turn)) {
-          renderSuggestedQuestions(generatedFollowups.get(turn));
+        const versionId = selectedDocument?.version_id;
+        const cached = generatedFollowups.get(turn);
+        if (cached && cached.versionId === versionId) {
+          renderSuggestedQuestions(cached.questions);
           return;
         }
 
@@ -2869,17 +2945,7 @@
           title: (source.title || source.source_filename || "등록 문서").slice(0, 300),
           excerpt: (source.content || "").slice(0, 220),
         }));
-        const heading = Array.from(turn.answer.matchAll(/^#{2,4}\s+(.+)$/gm), (match) => match[1].trim())
-          .find((text) => !/^(답변|요약|결론|출처|참고|핵심 내용)$/.test(text));
-        const topic = (heading || sources[0].title).replace(/\[\d+\]|[*`#]/g, "").trim().slice(0, 60);
-        if (topic) {
-          renderSuggestedQuestions([
-            `「${topic}」와 관련해 답변에서 언급한 내용을 적용하려면 무엇을 확인해야 해?`,
-            `「${topic}」에 대한 예외 상황과 대응 방법을 자료에서 찾아줘`,
-            `전체 등록 문서에서 「${topic}」 관련 근거를 찾아 차이점을 정리해줘`,
-          ]);
-        }
-
+        followupRequest?.abort();
         const controller = new AbortController();
         followupRequest = controller;
         try {
@@ -2890,15 +2956,16 @@
               question: (turn.interpretedQuery || turn.query).slice(0, 500),
               answer: turn.answer.slice(0, 2800),
               sources,
+              document_version_id: versionId,
+              preferred_asset_ids: activeChat.preferredAssetIds || [],
             }),
           });
           if (!response.ok || controller.signal.aborted) return;
-          const { questions } = await response.json();
+          const { verified_questions } = await response.json();
           if (controller.signal.aborted || activeChat?.turns.at(-1) !== turn) return;
-          if (Array.isArray(questions) && questions.length === 3 && questions.every((item) => typeof item === "string")) {
-            generatedFollowups.set(turn, questions);
-            renderSuggestedQuestions(questions);
-          }
+          const questions = verifiedQuestionDrafts(verified_questions);
+          if (questions.length) generatedFollowups.set(turn, { versionId, questions });
+          renderSuggestedQuestions(questions);
         } catch (error) {
           if (!controller.signal.aborted) console.warn("후속 질문 추천을 불러오지 못했습니다.", error);
         } finally {
@@ -2906,9 +2973,9 @@
         }
       }
 
-      function renderResults(results, needsYear = false) {
+      function renderResults(results) {
         const documentResults = groupDocumentResults(results);
-        renderSuggestedQuestions(resultQuestions(documentResults, needsYear));
+        renderSuggestedQuestions([]);
         resultsContainer.replaceChildren();
         resultsCount.textContent = `${documentResults.length}개 문서`;
 
@@ -3085,9 +3152,10 @@
         return true;
       }
 
-      async function askDocuments(query, suggestedVersionId) {
+      async function askDocuments(query, suggestedVersionId, suggestedSearchQuery) {
         if (searchButton.disabled) return;
         followupRequest?.abort();
+        renderSuggestedQuestions([]);
         const requestedChatId = activeChat?.id;
         const history = (activeChat?.turns || []).filter((turn) => !["unavailable", "clarification_required"].includes(turn.status))
           .slice(-4).flatMap((turn) => [
@@ -3115,6 +3183,7 @@
               include_diagram: true,
               conversational_search: true,
               document_version_id: suggestedVersionId,
+              suggested_search_query: suggestedSearchQuery,
               history,
               preferred_asset_ids: previousIds,
               previous_results: previousResults
@@ -3141,6 +3210,7 @@
           const details = {
             answerHtml: payload.answer_html,
             interpretedQuery: payload.interpreted_query,
+            searchIntent: payload.search_intent,
             searchScope: payload.search_scope,
             pendingScopeQuery: payload.pending_scope_query,
             metrics: payload.metrics,
@@ -3159,7 +3229,7 @@
           const assistantMessage = appendMessage("assistant", answer, payload.generation_status, true, details);
           const needsClarification = payload.generation_status === "clarification_required";
           const displayedResults = needsClarification ? previousResults : results;
-          const documentCount = renderResults(displayedResults, Boolean(payload.pending_scope_query));
+          const documentCount = renderResults(displayedResults);
           saveChatTurn(query, answer, payload.generation_status, displayedResults, preferredAssetIds, details);
           if (payload.evidence_status === "sufficient") refreshFollowupQuestions();
           const hasDiagram = await renderDocumentDiagram(details.answerDiagram, assistantMessage);
@@ -3190,16 +3260,36 @@
         queryInput.style.height = `${Math.min(queryInput.scrollHeight, 160)}px`;
       }
 
+      function selectQuestionDocument(result) {
+        selectedDocument = result ? { version_id: result.version_id, title: result.title } : null;
+        document.querySelector("#question-scope").hidden = !result;
+        document.querySelector("#question-scope-label").textContent = result ? `질문할 문서 · ${result.title}` : "";
+        if (result) renderSuggestedQuestions([]);
+      }
+
+      document.querySelector("#question-scope-clear").addEventListener("click", () => {
+        if (searchButton.disabled) return;
+        followupRequest?.abort();
+        suggestedDraft = null;
+        selectQuestionDocument(null);
+        if (activeChat) {
+          renderSuggestedQuestions([]);
+          refreshFollowupQuestions();
+        } else renderSuggestedQuestions();
+        queryInput.focus();
+      });
+
       form.addEventListener("submit", (event) => {
         event.preventDefault();
         if (searchButton.disabled) return;
         const query = queryInput.value.trim();
         if (query.length >= 2) {
-          const suggestedVersionId = suggestedDraft?.text === query ? suggestedDraft.versionId : undefined;
+          const draft = suggestedDraft?.text === query ? suggestedDraft : null;
+          const suggestedVersionId = selectedDocument?.version_id || draft?.versionId;
           suggestedDraft = null;
           queryInput.value = "";
           resizeQueryInput();
-          askDocuments(query, suggestedVersionId);
+          askDocuments(query, suggestedVersionId, draft?.searchQuery);
         }
       });
 

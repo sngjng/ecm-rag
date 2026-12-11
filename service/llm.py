@@ -65,8 +65,8 @@ def _format_context(results: list[dict[str, Any]], max_characters: int | None) -
     """검색 결과를 출처 번호가 붙은 제한된 LLM 문맥으로 변환한다."""
     blocks: list[str] = []
     used = 0
-    weights = [3 if item.get("source_role") == "primary" else 1 for item in results]
-    balance_sources = any(item.get("source_role") == "related" for item in results)
+    weights = [item.get("context_weight", 3 if item.get("source_role") == "primary" else 1) for item in results]
+    balance_sources = any(item.get("source_role") == "related" or "context_weight" in item for item in results)
     remaining_weight = sum(weights)
     for index, result in enumerate(results, start=1):
         page = result.get("page_start")

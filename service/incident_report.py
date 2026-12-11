@@ -12,6 +12,7 @@ from docx.shared import Cm, Pt, RGBColor
 
 BODY_FONT = "Malgun Gothic"
 TEXT = RGBColor(0, 0, 0)
+XML_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 
 
 def _set_run_font(
@@ -108,6 +109,20 @@ def _add_bullet_item(document: Document, text: str, *, nested: bool) -> None:
     _add_inline_markdown(paragraph, text)
 
 
+def _add_code_block(document: Document, code: str) -> None:
+    paragraph = document.add_paragraph()
+    paragraph.paragraph_format.left_indent = Cm(0.4)
+    paragraph.paragraph_format.right_indent = Cm(0.2)
+    paragraph.paragraph_format.space_before = Pt(3)
+    paragraph.paragraph_format.space_after = Pt(7)
+    paragraph.paragraph_format.line_spacing = 1.15
+    _shade_paragraph(paragraph, "F2F2F2")
+    run = paragraph.add_run(XML_CONTROL.sub("\ufffd", code))
+    _set_run_font(run, size=9)
+    run.font.name = "Consolas"
+    run._element.get_or_add_rPr().rFonts.set(qn("w:eastAsia"), "Consolas")
+
+
 def _add_answer(document: Document, answer: str) -> None:
     """화면의 Markdown 가이드를 같은 순서와 문구로 Word 요소로 변환한다."""
     in_code = False
@@ -118,17 +133,7 @@ def _add_answer(document: Document, answer: str) -> None:
     def flush_code() -> None:
         if not code_lines:
             return
-        paragraph = document.add_paragraph()
-        paragraph.paragraph_format.left_indent = Cm(0.4)
-        paragraph.paragraph_format.right_indent = Cm(0.2)
-        paragraph.paragraph_format.space_before = Pt(3)
-        paragraph.paragraph_format.space_after = Pt(7)
-        paragraph.paragraph_format.line_spacing = 1.15
-        _shade_paragraph(paragraph, "F2F2F2")
-        run = paragraph.add_run("\n".join(code_lines))
-        _set_run_font(run, size=9)
-        run.font.name = "Consolas"
-        run._element.get_or_add_rPr().rFonts.set(qn("w:eastAsia"), "Consolas")
+        _add_code_block(document, "\n".join(code_lines))
         code_lines.clear()
 
     for raw_line in answer.splitlines():
@@ -185,7 +190,7 @@ def _add_answer(document: Document, answer: str) -> None:
 
 
 def build_incident_report(*, answer: str) -> bytes:
-    """화면의 가이드 답변만 포함한 편집 가능한 DOCX 바이트를 반환한다."""
+    """분석 답변을 편집 가능한 DOCX로 반환한다."""
     document = Document()
     section = document.sections[0]
     section.page_width = Cm(21.0)

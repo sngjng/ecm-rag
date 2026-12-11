@@ -6,6 +6,7 @@ import re
 from time import perf_counter
 from typing import Any
 
+from service.class_methods import format_class_methods, requested_class
 from service.config import get_settings
 from service.document_diagram import build_answer_diagram, graph_context_text
 from service.followup_scope import parse_followup_scope
@@ -13,7 +14,8 @@ from service.llm import SYSTEM_PROMPT, LlmGenerationError, LlmUsage, generate_an
 from service.repositories.assets import get_version_registrations
 from service.repositories.knowledge_graph import fetch_subgraph
 from service.schemas import ChatRequest
-from service.search import search
+from service.search import list_class_method_symbols, search
+from service.search_intent import search_intent
 
 
 logger = logging.getLogger(__name__)
@@ -79,9 +81,11 @@ def answer_documents(request: ChatRequest) -> dict[str, Any]:
     llm_seconds = 0.0
     usage = LlmUsage() if request.conversational_search else None
     interpreted_query = None
-    search_query = request.query
+    suggested_query = request.suggested_search_query if usage is not None else None
+    search_query = suggested_query or request.query
     search_scope = None
     scoped_version_ids = None
+    intent = None
 
     def run_llm(*args, **options):
         nonlocal llm_seconds
@@ -110,9 +114,21 @@ def answer_documents(request: ChatRequest) -> dict[str, Any]:
         output_rate = getattr(llm_settings, "output_cost_per_million_krw", None)
         cost = ((usage.prompt_tokens * input_rate + usage.completion_tokens * output_rate) / 1_000_000
                 if complete and input_rate is not None and output_rate is not None else None)
+        applied_scope = search_scope
+        if intent is not None:
+            criteria = list(search_scope["criteria"]) if search_scope is not None else []
+            if request.document_version_id:
+                criteria.append("선택한 문서 버전")
+            for label, value in (("자산유형", request.asset_type), ("시스템", request.system_name),
+                                 ("공급사", request.vendor), ("제품", request.product)):
+                if value:
+                    criteria.append(f"{label} · {value}")
+            if criteria:
+                applied_scope = {**(search_scope or {}), "criteria": criteria}
         return {
             "interpreted_query": interpreted_query,
-            **({"search_scope": search_scope} if search_scope is not None else {}),
+            **({"search_intent": intent} if intent is not None else {}),
+            **({"search_scope": applied_scope} if applied_scope is not None else {}),
             "metrics": {
                 "model": getattr(llm_settings, "model", None) if llm_seconds else None,
                 "total_ms": round((perf_counter() - started) * 1000),
@@ -137,7 +153,8 @@ def answer_documents(request: ChatRequest) -> dict[str, Any]:
             **conversation_details(),
         }
 
-    if usage is not None and request.document_version_id is None and (request.history or request.previous_results):
+    if (usage is not None and suggested_query is None and request.document_version_id is None
+            and (request.history or request.previous_results)):
         scope = parse_followup_scope(
             request.query,
             (message.content for message in reversed(request.history) if message.role == "user"),
@@ -187,7 +204,8 @@ def answer_documents(request: ChatRequest) -> dict[str, Any]:
                 return empty_answer("직전 검색 결과에 요청한 조건을 만족하는 문서가 없습니다.")
             search_query = interpreted_query = scope.query
 
-    if usage is not None and request.history:
+    class_reference = requested_class(request.query if suggested_query else search_query)
+    if class_reference is None and usage is not None and request.history and suggested_query is None:
         history = [message.model_copy(update={
             "content": message.content[:240 if message.role == "user" else 440],
         }) for message in request.history[-4:]]
@@ -204,9 +222,39 @@ def answer_documents(request: ChatRequest) -> dict[str, Any]:
                 search_query = interpreted_query = question
         except LlmGenerationError:
             logger.info("Using original query after follow-up interpretation failed")
+
+    if suggested_query is None and class_reference is None:
+        class_reference = requested_class(search_query)
+    if class_reference:
+        if usage is not None:
+            intent = search_intent(search_query, class_reference=class_reference)
+        search_started = perf_counter()
+        rows = list_class_method_symbols(
+            class_reference, asset_type=request.asset_type, system_name=request.system_name,
+            vendor=request.vendor, product=request.product, include_obsolete=request.include_obsolete,
+            document_version_id=request.document_version_id, scoped_version_ids=scoped_version_ids,
+        )
+        search_seconds += perf_counter() - search_started
+        if not rows:
+            return empty_answer(
+                "조건에 맞는 클래스의 코드 심볼을 찾지 못했습니다. 패키지명과 클래스명이 정확한지 확인해 주세요."
+            )
+        answer, results = format_class_methods(class_reference.rsplit(".", 1)[-1], rows)
+        notices = [DECOMPILED_LINE_NOTICE] if _uses_decompiled_source(results) else []
+        if notices:
+            answer += f"\n\n{DECOMPILED_LINE_NOTICE}"
+        return {
+            **empty_answer(answer, "completed"),
+            "evidence_status": "sufficient",
+            "results": results,
+            "notices": notices,
+        }
+
     # LLM에 전달할 검색 근거 수를 모델 컨텍스트 정책보다 크게 허용하지 않는다. 외부
     # 호출자가 큰 limit를 보내도 context_top_k가 최종 상한으로 동작한다.
     limit = min(request.limit or llm_settings.context_top_k, llm_settings.context_top_k)
+    if usage is not None:
+        intent = search_intent(search_query)
     # search() 내부에서 질문 embedding 생성, PostgreSQL exact/FTS/pgvector 검색,
     # RRF 결합과 선택적 reranking이 순서대로 수행된다.
     results = run_search(
@@ -256,10 +304,11 @@ def answer_documents(request: ChatRequest) -> dict[str, Any]:
             results[0].setdefault("neighbor_context", []).append(relation_context)
     # 검색 성공과 LLM 장애를 분리한다. LLM만 실패하면 HTTP 오류로 근거까지 버리지 않고
     # generation_status=unavailable과 검색 결과를 반환해 호출 시스템이 대체 표시할 수 있다.
+    answer_question = request.query if suggested_query else search_query
     try:
         if request.document_version_id:
             answer = run_llm(
-                search_query, results, request.history,
+                answer_question, results, request.history,
                 system_prompt=SYSTEM_PROMPT + "\n대화 이력은 후속 질문의 문맥에만 사용하세요. "
                 + (
                     "선택 문서 근거를 중심으로 답하세요. 참고 문서는 필요한 보충 설명에만 사용하고, "
@@ -271,12 +320,12 @@ def answer_documents(request: ChatRequest) -> dict[str, Any]:
             )
         elif scoped_version_ids is not None:
             answer = run_llm(
-                search_query, results, request.history,
+                answer_question, results, request.history,
                 system_prompt=SYSTEM_PROMPT + "\n대화 이력은 질문의 문맥으로만 사용하세요. "
                 "이번에 제공된 검색 근거에 없는 이전 답변이나 다른 문서의 내용은 인용하지 마세요.",
             )
         else:
-            answer = run_llm(search_query, results, request.history)
+            answer = run_llm(answer_question, results, request.history)
         generation_status = "completed"
     except LlmGenerationError as exc:
         # provider 오설정이나 prompt 예산 검증처럼 HTTP 요청 전에 발생한 실패도 API

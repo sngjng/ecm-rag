@@ -727,6 +727,39 @@
         border-top: 1px solid var(--line);
       }
 
+      .message__sources {
+        margin-top: 20px;
+        padding-top: 16px;
+        border-top: 1px solid var(--line);
+        min-width: 0;
+      }
+
+      .message__sources .source-evidence__toggle {
+        width: fit-content;
+        padding: 7px 12px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        color: var(--primary-strong);
+        cursor: pointer;
+        font-size: 0.875rem;
+        font-weight: 700;
+      }
+
+      .message__sources .source-evidence__toggle:focus-visible {
+        outline: 2px solid currentColor;
+        outline-offset: 2px;
+      }
+
+      .message__sources[open] .source-evidence__toggle { margin-bottom: 12px; }
+      .message__sources .source-evidence__location { overflow-wrap: anywhere; font-size: 0.875rem; }
+      .message__sources .source-evidence__comment {
+        color: #ffdf90;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+
+      .message__sources .source-evidence__comment--flow { color: #a5e5ff; }
+
       .message__actions {
         display: flex;
         margin-top: 12px;
@@ -1552,6 +1585,8 @@
           }
           renderAnalysis(payload.analysis);
           renderIncidentDiagram(payload.diagram);
+          const sourceEvidence = payload.source_evidence || [];
+          appendSourceEvidence(answerMessage, sourceEvidence, payload.notices || []);
           if (payload.generation_status === "completed") {
             appendReportDownload(answerMessage, {
               answer: payload.answer || "",
@@ -1572,6 +1607,51 @@
         } finally {
           setLoading(false);
         }
+      }
+
+      function appendSourceEvidence(message, sources, notices) {
+        if (!sources.length) return;
+        const section = document.createElement("details");
+        section.className = "message__text--markdown message__sources";
+        const toggle = document.createElement("summary");
+        toggle.className = "source-evidence__toggle";
+        toggle.textContent = `소스 코드 근거 (${sources.length}건)`;
+        section.append(toggle);
+        for (const notice of notices) {
+          const description = document.createElement("p");
+          description.className = "source-evidence__location";
+          description.textContent = notice;
+          section.append(description);
+        }
+        for (const source of sources) {
+          const details = document.createElement("p");
+          details.className = "source-evidence__location";
+          details.textContent = [source.file_name, source.path, source.symbol,
+            source.decompiled && "디컴파일 기준", source.truncated && "일부 발췌"].filter(Boolean).join(" · ");
+          if (details.textContent) section.append(details);
+          const block = document.createElement("pre");
+          const code = document.createElement("code");
+          const lines = source.code.split(/\r\n?|\n/);
+          const annotations = new Map();
+          for (const note of source.annotations || []) {
+            if (!annotations.has(note.line)) annotations.set(note.line, []);
+            annotations.get(note.line).push(note);
+          }
+          lines.forEach((line, offset) => {
+            if (offset) code.append("\n");
+            for (const note of annotations.get(offset + 1) || []) {
+              const comment = document.createElement("span");
+              const flow = note.kind === "flow";
+              comment.className = flow ? "source-evidence__comment source-evidence__comment--flow" : "source-evidence__comment";
+              comment.textContent = `// ${flow ? "흐름" : "점검"}: ${note.comment}`;
+              code.append(comment, "\n");
+            }
+            code.append(line);
+          });
+          block.append(code);
+          section.append(block);
+        }
+        message.querySelector(".message__bubble").append(section);
       }
 
       function appendReportDownload(message, reportPayload) {

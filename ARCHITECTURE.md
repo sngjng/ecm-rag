@@ -1,6 +1,6 @@
 # 아키텍처
 
-2026-12-04 기준
+2026-12-11 기준
 
 ## 경계
 
@@ -28,7 +28,7 @@ snapshot을 Version/Job과 원자적으로 감사 이력에 저장합니다. `se
 /spl_upload.html        간편 단건 업로드(자산유형·제목·원본파일)
 /upload.html            상세 업로드(upload.html)
 /search.html            검색 근거 기반 대화·원문 다운로드
-/document_management.html  로그인한 업로더·관리자의 문서 목록 검색·정렬·삭제
+/document_management.html  로그인한 업로더·관리자의 통합검색·문서별 질문·버전 비교·편집
 /md_view.html           원문에서 변환한 Markdown 미리보기
 /incident_guide.html    대량 장애 로그 분석·템플릿 기반 해결 가이드
 /admin.html             RDB 자산·pgvector 청크·처리 작업 관리
@@ -38,6 +38,8 @@ snapshot을 Version/Job과 원자적으로 감사 이력에 저장합니다. `se
 /api/v1/search          조건부 인증 검색 결과 API
 /api/v1/search/uploads  업로드 이력 기반 통합검색·기간 필터·정렬 API
 /api/v1/chat            조건부 인증 검색+LLM 답변 API
+/api/v1/chat/verify-questions, /api/v1/chat/followup-questions  추천 검증
+/api/v1/assets/{asset_id}/version-comparisons                 버전 비교 접수·결과 조회
 /api/v1/incident-guide  인증 로그 분석·관리자 템플릿 관리 API
 /api/v1/admin/*         관리자 역할 기반 자산·청크 CRUD·작업 재시도·사용자 권한 관리
 /api/v1/external/answer 무인증 내부망 검색+LLM/스택트레이스 분석 API
@@ -63,6 +65,7 @@ Asset
  └─ Asset Relation ─ Asset
 Auth Session ─ Employee snapshot
 Upload Audit ─ Asset Version + Employee snapshot
+Version Comparison ─ Before Asset Version + After Asset Version
 Response Template ─ Incident resolution guide + Updater
 ```
 
@@ -78,14 +81,19 @@ Response Template ─ Incident resolution guide + Updater
 
 원본 파일은 DB가 아니라 profile별 `paths.upload_root`에 저장하며 PostgreSQL에는 경로와
 checksum을 기록합니다. 파서 산출물과 JAR 디컴파일 결과는 `paths.artifact_root/{version_id}`
-아래에 저장합니다. 기본/local, test, Rocky Linux 9의 경로는 각각 `artifacts/*`,
-`artifacts/test/*`, `/srv/ecm-rag/{uploads,processed}`입니다.
+아래에 저장합니다. local과 test의 기본 경로는 `artifacts/{uploads,processed}`이며,
+Rocky Linux 9의 기본값은 `/srv/ecm-rag/{uploads,processed}`입니다. 운영 원본 이전은
+활성 프로필의 경로와 `asset_versions.source_path`를 함께 갱신합니다.
 
 ## Worker 복구
 
 작업 확보는 `FOR UPDATE SKIP LOCKED`로 이루어집니다. 처리 중 worker는 heartbeat를
 갱신하며, lease가 만료된 작업은 다른 worker가 재획득합니다. YAML의 `max_attempts`를
 소진하면 작업은 `failed`로 종료되고 API를 통해 명시적으로 재시도할 수 있습니다.
+
+대형 JAR 비교는 `version_comparisons`에 기록합니다. DB advisory lock으로 전체 워커 중 한 건만
+실행하며, 완료 결과는 두 버전과 각 색인 완료 시각을 기준으로 재사용합니다. 일반 문서는 변환 Markdown
+또는 저장 청크를 비교하고, JAR는 기존 코드 심볼과 청크 본문 해시를 대조합니다.
 
 ## 검색
 
@@ -105,17 +113,20 @@ checksum을 기록합니다. 파서 산출물과 JAR 디컴파일 결과는 `pat
 
 장애 해결 화면은 입력 로그의 오류 의심 구간을 최대 16,000자의 LLM 근거로 축약하고,
 구조화한 오류 코드·예외·애플리케이션 프레임을 검색 질의에 추가합니다. 검색 청크는 최종
-가이드 생성의 교차 검증 근거로 사용하며 브라우저/API 응답에는 포함하지 않습니다.
+가이드 생성의 교차 검증 근거로 사용합니다. 스택과 일치한 코드 발췌와 주석은 응답의 `source_evidence`에 담습니다.
 로그의 타임스탬프를 오류 발생 행과 연결합니다. 브라우저 도식은 stack frame의 기록
 순서를 뒤집어 호출자→중간 메서드→오류 발생 메서드→예외 전파 흐름을 표시하고,
-RAG에서 일치한 Java/JAR 심볼 여부만 비민감 구조화 값으로 전달합니다.
+RAG에서 일치한 Java/JAR 심볼 여부를 표시합니다.
 
 기본 검색은 선택한 profile의 현재·승인 버전 정책을 따릅니다. 날짜·최신·인용 번호를
 지정한 대화형 후속 질문은 직전 결과의 버전만 검색합니다. PostgreSQL 등록 정보로 날짜를
 판별하고 승인 및 삭제 상태를 확인합니다.
+추천 질문은 표시 전에 실제 검색으로 검증합니다. 핵심 단서를 사용하면 검색에는 검증된 단서를,
+답변 생성에는 사용자에게 표시한 질문을 전달합니다.
 
-문서 관리는 업로드 감사 이력과 문서 버전을 결합하는 RDB 조회입니다. 팀명·상위부서명·사번·이름·
-파일명과 선택 조건을 적용한 뒤 문서명·자산유형·등록일자 순으로 정렬하고 커서로 페이지를 이동합니다.
+문서 관리는 업로드 감사 이력과 문서 버전을 결합합니다. 팀명·상위부서명·등록자 사번과 이름·원본 파일명에
+최대 4개의 `|` 검색어를 AND 조건으로 적용합니다. 문서내용 포함검색의 다중 단서는 본문 문자열에서도 비교하며,
+단일 단서에서는 본문 하이브리드 검색 후보를 통합합니다. 결과는 선택한 열로 정렬하고 커서로 페이지를 이동합니다.
 
 JAR는 CFR subprocess로 소스 형태를 복원하지만 대상 바이트코드를 실행하지 않습니다.
 복원된 `.java`와 직접 업로드한 `.java`는 같은 순수 Python 분석기를 사용해 심볼,
@@ -128,7 +139,8 @@ embedding 문맥에 저장합니다. 답변 근거가 디컴파일 코드이면 
 - 후보 조건: 동일 SHA-256, 동일 repository+logical_path, 동일 파일명, 또는 대소문자·공백을
   정규화한 정확한 제목 일치
 - 제목 유사도만으로는 후보를 만들지 않으며 후보가 있어도 자동 병합하지 않음
-- 사용자가 기존 Asset의 새 Version 또는 별도 신규 Asset을 선택
+- 일반 후보가 없으면 유사 파일명 목록을 표시합니다. 같은 유형 한 건을 선택해 새 버전을 연결할 수 있으며,
+  서버는 접수 트랜잭션에서 선택한 기존 버전이 그대로인지 확인합니다.
 - 성공한 동일 SHA-256 Version은 거부하고, 이전 처리 실패 건은 기존 작업을 재접수
 - JAR 장기 작업은 검사·디컴파일·Java 분석·임베딩·저장 단계와 처리 건수를 heartbeat에 기록
 

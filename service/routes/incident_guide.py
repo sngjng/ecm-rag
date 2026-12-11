@@ -84,7 +84,7 @@ def analyze_incident(
     payload: IncidentGuideRequest,
     user: Annotated[dict, Depends(authorize)],
 ):
-    """로그와 자연어 질문을 분석하고 내부 근거를 숨긴 해결 가이드를 반환한다."""
+    """로그와 자연어 질문을 분석하고 해결 가이드와 소스 코드 근거를 반환한다."""
     del user
     template = (
         incident_repository.get_template(payload.template_key)
