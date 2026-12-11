@@ -493,6 +493,16 @@
         font-size: calc(12px * var(--reading-scale));
       }
 
+      .answer-retry-note {
+        margin: 8px 0 0;
+        padding: 4px 8px;
+        border-radius: 4px;
+        background: #FFB6C1;
+        color: #382028;
+        font-size: calc(13px * var(--reading-scale));
+        font-weight: 400;
+      }
+
       .empty-state {
         padding: 52px 24px;
         border: 1px dashed var(--line-strong);
@@ -1207,6 +1217,25 @@
       }
       .answer-intent > .answer-intent__scope { margin-top: 6px; color: var(--muted); }
 
+      .answer-intent__documents {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px 10px;
+        margin: 6px 0 0;
+        padding: 0;
+        list-style: none;
+      }
+      .answer-intent__documents li { max-width: 100%; }
+      .answer-intent__document {
+        display: inline-block;
+        max-width: 100%;
+        padding: 3px 7px;
+        border-radius: 6px;
+        background: #254636;
+        color: #fff;
+        overflow-wrap: anywhere;
+      }
+
       .answer-intent__sources {
         margin-top: 6px;
       }
@@ -1227,6 +1256,8 @@
       .answer-intent__excerpt { margin: 2px 0 0; overflow-wrap: anywhere; }
 
       .answer-citation {
+        border: 0;
+        cursor: pointer;
         padding: 1px 4px;
         border-radius: 4px;
         color: var(--primary-strong);
@@ -1234,6 +1265,12 @@
         font-size: 0.88em;
         font-weight: 700;
         white-space: nowrap;
+      }
+
+      .result-card__content:focus, .citation-history-preview:focus {
+        outline: 2px solid var(--primary);
+        outline-offset: 2px;
+        background: var(--primary-soft);
       }
 
       .answer-metrics {
@@ -1713,6 +1750,7 @@
           background: rgba(21, 27, 43, 0.78);
         }
 
+
         .results-header {
           border-bottom-color: rgba(59, 70, 95, 0.8);
           background: rgba(21, 27, 43, 0.92);
@@ -2191,6 +2229,7 @@
       }
 
       function openChat(id, focus = true) {
+        queryInput.minLength = 2;
         followupRequest?.abort();
         const chat = savedChats.get(id);
         activeChat = chat ? { ...chat, id } : null;
@@ -2210,6 +2249,7 @@
         if (chat) {
           renderResults(Array.isArray(chat.results) ? chat.results : []);
           refreshFollowupQuestions();
+          showClarificationChoices(chat.turns.at(-1)?.clarification);
           if (chat.turns.at(-1).status === "out_of_scope") resultsCount.textContent = "관련 문서 없음";
           lastAnswer.scrollIntoView({ block: "nearest" });
         } else {
@@ -2245,13 +2285,19 @@
         liveStatus.textContent = "대화를 삭제했습니다.";
       }
 
-      function saveChatTurn(query, answer, status, results, preferredAssetIds, details) {
+      function resultReferences(results) {
+        return results
+          .filter((result) => Number.isInteger(result.citation_index) && result.version_id)
+          .map((result) => ({ number: result.citation_index, version_id: result.version_id }));
+      }
+
+      function saveChatTurn(query, answer, status, results, preferredAssetIds, details, previousReferences) {
         const id = activeChat?.id || Array.from(crypto.getRandomValues(new Uint32Array(4)),
           (number) => number.toString(16).padStart(8, "0")).join("");
         const previous = savedChats.get(id);
         const resultKeys = ["asset_id", "asset_type", "parser_type", "version_id", "source_filename", "version_label",
           "title", "system_name", "uploader_name", "registered_date", "page_start", "page_end", "kind", "rrf_score",
-          "citation_index", "line_start", "line_end", "heading_path", "summary_chunk_count", "source_role", "uploaded_at", "content_html"];
+          "citation_index", "chunk_id", "line_start", "line_end", "heading_path", "summary_chunk_count", "source_role", "uploaded_at", "content_html"];
         const chat = {
           updatedAt: Date.now(),
           turns: [...(previous?.turns || []), { query, answer, status, ...details }],
@@ -2260,6 +2306,7 @@
             content: result.content?.slice(0, 1500),
           })),
           preferredAssetIds,
+          previousReferences,
           selectedDocument: selectedDocument,
         };
         persistChat(id, chat);
@@ -2508,6 +2555,34 @@
         copyNodes(template.content, container);
       }
 
+      function citationTargetKey(result) {
+        return JSON.stringify([result.version_id, result.chunk_id || [
+          result.heading_path, result.citation_index, (result.content || "").slice(0, 100)
+        ]]);
+      }
+
+      function focusCitation(source) {
+        resultsContainer.querySelector(".citation-history-preview")?.remove();
+        let target = [...resultsContainer.querySelectorAll("[data-citation-key]")]
+          .find((element) => element.dataset.citationKey === source.targetKey);
+        if (target) {
+          const additional = target.closest("details");
+          if (additional) additional.open = true;
+        } else {
+          target = document.createElement("section");
+          target.className = "citation-history-preview result-card";
+          const title = document.createElement("strong");
+          title.textContent = ["이 답변의 근거", source.title, source.location].filter(Boolean).join(" · ");
+          const excerpt = document.createElement("p");
+          excerpt.textContent = source.excerpt || "저장된 발췌가 없습니다.";
+          target.append(title, excerpt);
+          resultsContainer.prepend(target);
+        }
+        target.tabIndex = -1;
+        target.focus({ preventScroll: true });
+        target.scrollIntoView({ block: "nearest" });
+      }
+
       function decorateCitations(container, citations) {
         const citedSources = new Set();
         if (!Array.isArray(citations) || !citations.length) return citedSources;
@@ -2516,7 +2591,7 @@
         const nodes = [];
         while (walker.nextNode()) nodes.push(walker.currentNode);
         for (const node of nodes) {
-          if (node.parentElement?.closest("pre, code")) continue;
+          if (node.parentElement?.closest("pre, code, a, button")) continue;
           const text = node.textContent;
           const markers = [...text.matchAll(/\[(\d+)(?:,\s*(?:p\.?\s*)?\d+(?:\s*[-–]\s*\d+)?\s*쪽?)?\]/gi)]
             .filter((match) => byNumber.has(Number(match[1])));
@@ -2526,10 +2601,13 @@
           for (const match of markers) {
             const source = byNumber.get(Number(match[1]));
             citedSources.add(source);
-            const badge = document.createElement("span");
+            const badge = document.createElement("button");
+            badge.type = "button";
             badge.className = "answer-citation";
             badge.textContent = `[${source.number}${source.location ? `, ${source.location}` : ""}]`;
             badge.title = source.title || "출처 문서";
+            badge.setAttribute("aria-label", `근거 ${source.number} 보기 · ${badge.title}`);
+            badge.addEventListener("click", () => focusCitation(source));
             fragment.append(text.slice(end, match.index), badge);
             end = match.index + match[0].length;
           }
@@ -2581,10 +2659,14 @@
           intent.append(criteria);
           if (Array.isArray(searchScope.documents) && searchScope.documents.length) {
             const documents = document.createElement("ul");
-            documents.className = "answer-intent__sources";
+            documents.className = "answer-intent__documents";
             for (const source of searchScope.documents) {
               const item = document.createElement("li");
-              item.textContent = [source.title, source.registered_date].filter(Boolean).join(" · ");
+              const title = document.createElement("span");
+              title.className = "answer-intent__document";
+              title.textContent = source.title || "선택한 문서";
+              item.append(title);
+              if (source.registered_date) item.append(` · ${source.registered_date}`);
               documents.append(item);
             }
             intent.append(documents);
@@ -2674,6 +2756,12 @@
           footer.className = "answer-metrics";
           footer.textContent = formatAnswerMetrics(metrics);
           if (footer.textContent) bubble.append(footer);
+        }
+        if (role === "assistant" && details.showRetryNote) {
+          const note = document.createElement("p");
+          note.className = "answer-retry-note";
+          note.textContent = "“전체 문서에서 다시 검색해줘”라고 입력하면 직전 질문을 전체 등록 문서에서 다시 검색합니다.";
+          bubble.append(note);
         }
         message.append(bubble);
         conversation.append(message);
@@ -2775,6 +2863,7 @@
       function createResultContent(result) {
         const content = document.createElement("div");
         content.className = "result-card__content";
+        content.dataset.citationKey = citationTargetKey(result);
         if (typeof result.content_html === "string" && result.content_html.trim()) {
           appendRenderedMarkdown(content, result.content_html);
         } else {
@@ -2855,6 +2944,23 @@
             queryInput.value = draft.text;
             resizeQueryInput();
             queryInput.focus();
+          });
+          return button;
+        }));
+      }
+
+      function showClarificationChoices(clarification) {
+        queryInput.minLength = clarification ? 1 : 2;
+        if (!clarification) return;
+        suggestedQuestions.replaceChildren(...clarification.choices.map((choice) => {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.textContent = choice;
+          button.disabled = searchButton.disabled;
+          button.addEventListener("click", () => {
+            queryInput.value = choice;
+            resizeQueryInput();
+            form.requestSubmit();
           });
           return button;
         }));
@@ -2958,6 +3064,7 @@
               sources,
               document_version_id: versionId,
               preferred_asset_ids: activeChat.preferredAssetIds || [],
+              previous_results: activeChat.previousReferences || resultReferences(results),
             }),
           });
           if (!response.ok || controller.signal.aborted) return;
@@ -3153,17 +3260,30 @@
       }
 
       async function askDocuments(query, suggestedVersionId, suggestedSearchQuery) {
+        const retryAllDocuments = /^전체(?:등록)?문서에서(?:다시)?(?:재?검색)(?:해(?:줘요?|주세요|주실래요)|부탁(?:합니다|해요)?)?[.!?。？]*$/
+          .test(query.normalize("NFKC").replace(/[\s\u200B\uFEFF]/g, ""));
         if (searchButton.disabled) return;
         followupRequest?.abort();
         renderSuggestedQuestions([]);
         const requestedChatId = activeChat?.id;
-        const history = (activeChat?.turns || []).filter((turn) => !["unavailable", "clarification_required"].includes(turn.status))
-          .slice(-4).flatMap((turn) => [
-            { role: "user", content: turn.query },
-            { role: "assistant", content: Array.from(turn.answer).slice(0, 4000).join("") },
-          ]);
+        const history = (activeChat?.turns || []).filter((turn) => turn.status !== "clarification_required")
+          .slice(-4).flatMap((turn) => {
+            const interpretedQuery = turn.interpretedQuery
+              ? Array.from(turn.interpretedQuery).slice(0, 1000).join("") : undefined;
+            const question = {
+              role: "user",
+              content: turn.searchScope?.mode === "global_retry" || turn.clarified
+                ? interpretedQuery || turn.query : turn.query,
+              interpreted_query: interpretedQuery,
+            };
+            return turn.status === "unavailable" ? [question] : [
+              question,
+              { role: "assistant", content: Array.from(turn.answer).slice(0, 4000).join("") },
+            ];
+          });
         const previousIds = activeChat?.preferredAssetIds || [];
         const previousResults = activeChat?.results || [];
+        const previousReferences = activeChat?.previousReferences || resultReferences(previousResults);
         const pendingScopeQuery = activeChat?.turns.at(-1)?.pendingScopeQuery;
         setLoading(true);
         showError("");
@@ -3182,14 +3302,14 @@
               limit: 8,
               include_diagram: true,
               conversational_search: true,
-              document_version_id: suggestedVersionId,
-              suggested_search_query: suggestedSearchQuery,
+              retry_all_documents: retryAllDocuments,
+              document_version_id: retryAllDocuments ? undefined : suggestedVersionId,
+              suggested_search_query: retryAllDocuments ? undefined : suggestedSearchQuery,
               history,
-              preferred_asset_ids: previousIds,
-              previous_results: previousResults
-                .filter((result) => Number.isInteger(result.citation_index) && result.version_id)
-                .map((result) => ({ number: result.citation_index, version_id: result.version_id })),
-              pending_scope_query: pendingScopeQuery,
+              preferred_asset_ids: retryAllDocuments ? [] : previousIds,
+              previous_results: retryAllDocuments ? [] : previousReferences,
+              pending_scope_query: retryAllDocuments ? undefined : pendingScopeQuery,
+              clarification_original: retryAllDocuments ? undefined : activeChat?.turns.at(-1)?.clarification?.original,
             }),
           });
           if (response.status === 401) {
@@ -3201,6 +3321,9 @@
           if (!response.ok) {
             throw new Error(typeof payload.detail === "string" ? payload.detail : "문서 답변 생성에 실패했습니다.");
           }
+          if (retryAllDocuments && payload.search_scope?.mode !== "global_retry") {
+            throw new Error("전체 문서 재검색이 적용되지 않았습니다. 서버에 재검색 변경 사항이 반영됐는지 확인해 주세요.");
+          }
 
           const results = payload.results || [];
           const preferredAssetIds = payload.evidence_status === "sufficient"
@@ -3208,17 +3331,22 @@
             : previousIds;
           const answer = payload.answer || "답변을 생성하지 못했습니다.";
           const details = {
+            clarified: Boolean(activeChat?.turns.at(-1)?.clarification) && !retryAllDocuments,
             answerHtml: payload.answer_html,
             interpretedQuery: payload.interpreted_query,
             searchIntent: payload.search_intent,
             searchScope: payload.search_scope,
+            showRetryNote: payload.generation_status === "out_of_scope"
+              || (payload.generation_status === "completed" && payload.evidence_status === "insufficient"),
             pendingScopeQuery: payload.pending_scope_query,
+            clarification: payload.clarification,
             metrics: payload.metrics,
             answerDiagram: payload.diagram?.scope === "answer" ? payload.diagram : null,
             citations: results.filter((result) => Number.isInteger(result.citation_index)).map((result) => {
               const excerpt = typeof result.content === "string" ? result.content.replace(/\s+/g, " ").trim() : "";
               return {
                 number: result.citation_index,
+                targetKey: citationTargetKey(result),
                 title: result.title || result.source_filename,
                 location: sourceLocation(result),
                 excerpt: excerpt.length > 240 ? `${excerpt.slice(0, 240)}…` : excerpt,
@@ -3229,15 +3357,26 @@
           const assistantMessage = appendMessage("assistant", answer, payload.generation_status, true, details);
           const needsClarification = payload.generation_status === "clarification_required";
           const displayedResults = needsClarification ? previousResults : results;
+          let nextReferences = !results.length || needsClarification ? previousReferences : resultReferences(results);
+          if (!results.length && payload.search_scope?.mode === "previous_results") {
+            const eligible = new Set(payload.search_scope.documents.map((document) => document.version_id));
+            if (eligible.size) {
+              nextReferences = previousReferences.filter((reference) => eligible.has(reference.version_id));
+            }
+          }
+          if (!needsClarification && payload.search_scope?.mode === "global_retry" && selectedDocument) {
+            selectQuestionDocument(null);
+          }
           const documentCount = renderResults(displayedResults);
-          saveChatTurn(query, answer, payload.generation_status, displayedResults, preferredAssetIds, details);
+          saveChatTurn(query, answer, payload.generation_status, displayedResults, preferredAssetIds, details, nextReferences);
+          showClarificationChoices(payload.clarification);
           if (payload.evidence_status === "sufficient") refreshFollowupQuestions();
           const hasDiagram = await renderDocumentDiagram(details.answerDiagram, assistantMessage);
           if (needsClarification) {
             liveStatus.textContent = answer;
           } else if (payload.generation_status === "out_of_scope") {
             resultsCount.textContent = "관련 문서 없음";
-            liveStatus.textContent = "등록 문서에서 관련 근거를 찾지 못했습니다.";
+            liveStatus.textContent = answer;
           } else {
             const parts = hasDiagram ? "답변, 문서 구성도와" : "답변과";
             liveStatus.textContent = parts + " 검색된 문서 " + documentCount + "건을 표시했습니다.";
@@ -3283,9 +3422,9 @@
         event.preventDefault();
         if (searchButton.disabled) return;
         const query = queryInput.value.trim();
-        if (query.length >= 2) {
+        if (query.length >= queryInput.minLength) {
           const draft = suggestedDraft?.text === query ? suggestedDraft : null;
-          const suggestedVersionId = selectedDocument?.version_id || draft?.versionId;
+          const suggestedVersionId = selectedDocument?.version_id || activeChat?.turns.at(-1)?.clarification?.version_id || draft?.versionId;
           suggestedDraft = null;
           queryInput.value = "";
           resizeQueryInput();

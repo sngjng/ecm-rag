@@ -41,6 +41,19 @@ class MarkdownViewerTests(unittest.TestCase):
         self.assertNotIn('List&amp;lt;', rendered)
         self.assertNotIn('href=', rendered)
 
+    def test_only_md_viewer_keeps_the_mermaid_marker(self):
+        source = (
+            '```mermaid\nstateDiagram-v2\n    [*] --> queued: 업로드 접수\n```\n\n'
+            '```python\nprint(1)\n```\n\n'
+            '<pre><code class="language-mermaid" onclick="alert(1)">raw HTML</code></pre>'
+        )
+        viewer = render_markdown(source, preserve_mermaid=True)
+        self.assertEqual(viewer.count('<code class="language-mermaid">'), 1)
+        self.assertIn('stateDiagram-v2', viewer)
+        self.assertIn('<pre><code>print(1)', viewer)
+        self.assertNotIn('<code class="language-mermaid">', render_markdown(source))
+        self.assertNotIn('<code class="language-mermaid" onclick=', viewer)
+
 
 if __name__ == "__main__":
     unittest.main()

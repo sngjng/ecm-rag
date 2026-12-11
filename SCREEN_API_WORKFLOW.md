@@ -379,6 +379,10 @@ flowchart LR
 없으면 `generation_status=clarification_required`를 반환하며 기존 결과 목록을 유지합니다.
 연도 확인 응답의 `pending_scope_query`는 다음 요청에 포함해 연도만 답해도 이어갈 수 있게 합니다.
 
+일반 후속 질문도 직전 결과의 버전 안에서 검색합니다. 전체 문서 재검색 요청은 직전 질문을 복원하고 이전 버전 제한과 우선순위를 해제하며, 응답의 `search_scope.mode`는 `global_retry`입니다.
+
+질문의 대상이 모호할 때는 `clarification_required` 응답의 `clarification`에 원래 질문과 선택지가 담깁니다. 화면은 사용자가 선택하거나 입력한 내용을 `query`로, 원래 질문을 `clarification_original`로 보내며 기존 문서 범위를 전달합니다. 답변의 `clarification_reason`과 API 로그에서 확인 질문이 표시되거나 생략된 이유를 확인할 수 있습니다.
+
 **문서 관리**의 `POST /api/v1/search/uploads`는 로그인한 업로더와 관리자만 호출할 수 있습니다.
 `search_term`은 팀명·상위부서명·사번·이름·원본 파일명을 통합 검색하고,
 `asset_type`, `registered_from`, `registered_to`는 선택 조건입니다.

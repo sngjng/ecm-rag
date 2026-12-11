@@ -37,9 +37,10 @@ def _safe_link(value: str) -> str | None:
 class _Sanitizer(HTMLParser):
     """Markdown 변환 결과를 최소 허용 목록으로 다시 직렬화한다."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, preserve_mermaid: bool = False) -> None:
         super().__init__(convert_charrefs=True)
         self.parts: list[str] = []
+        self.preserve_mermaid = preserve_mermaid
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag not in _ALLOWED_TAGS:
@@ -60,6 +61,10 @@ class _Sanitizer(HTMLParser):
             start = dict(attrs).get("start") or ""
             if start.isascii() and start.isdecimal() and len(start) <= 9:
                 safe_attrs.append(f'start="{start}"')
+        if tag == "code" and self.preserve_mermaid:
+            classes = (dict(attrs).get("class") or "").split()
+            if "language-mermaid" in classes:
+                safe_attrs.append('class="language-mermaid"')
         suffix = f" {' '.join(safe_attrs)}" if safe_attrs else ""
         self.parts.append(f"<{tag}{suffix}>")
 
@@ -85,7 +90,7 @@ class _Sanitizer(HTMLParser):
         return "".join(self.parts)
 
 
-def render_markdown(markdown_text: str) -> str:
+def render_markdown(markdown_text: str, *, preserve_mermaid: bool = False) -> str:
     """Markdown을 표·목록·코드 블록을 지원하는 안전한 HTML로 변환한다."""
     renderer = markdown.Markdown(
         extensions=["extra", "sane_lists"],
@@ -95,7 +100,7 @@ def render_markdown(markdown_text: str) -> str:
     # Markdown이 한 번만 escape하므로 Java 제네릭이나 XML도 원래 모양대로 읽힌다.
     renderer.preprocessors.deregister("html_block")
     renderer.inlinePatterns.deregister("html")
-    sanitizer = _Sanitizer()
+    sanitizer = _Sanitizer(preserve_mermaid=preserve_mermaid)
     sanitizer.feed(renderer.convert(markdown_text))
     sanitizer.close()
     return sanitizer.html()

@@ -232,7 +232,7 @@ def view_version_markdown(asset_id: UUID, version_id: UUID):
         "title": version.get("title") or Path(version["source_filename"]).stem,
         "source_filename": version["source_filename"],
         "version_label": version.get("version_label"),
-        "html": render_markdown(markdown_text),
+        "html": render_markdown(markdown_text, preserve_mermaid=True),
     }
 
 

@@ -1,12 +1,12 @@
 """문서 외 자산 유형의 구조화/검색 표현 회귀 테스트."""
-from service.parsers import extract_java_diagnostics, parse_code, parse_incident, parse_logs
+from service.parsers import extract_java_diagnostics, parse_code, parse_docx, parse_incident, parse_logs
 
 
 def test_incident_fields_are_preserved_and_added_to_embedding_text(tmp_path):
     source = tmp_path / "incident.md"
     source.write_text(
         "장애번호: INC-20261007-001\n시스템: 계약계\n제품: WebSphere 9\n"
-        "증상: OutOfMemoryError\n원인: 세션 객체 과다\n조치: timeout 축소\n결과: 정상화",
+        "증상: OutOfMemoryError\n원인: 세션 객체 과다\n조치: timeout 축소\n배치 재개 전 점검\n재발 방지: 주기적 모니터링\n결과: 정상화",
         encoding="utf-8",
     )
     items, report = parse_incident(source)
@@ -14,6 +14,22 @@ def test_incident_fields_are_preserved_and_added_to_embedding_text(tmp_path):
     assert items[0].metadata["incident"]["cause"] == "세션 객체 과다"
     assert "[장애]" in items[0].embedding_text
     assert "조치: timeout 축소" in items[0].embedding_text
+    assert "배치 재개 전 점검\n재발 방지: 주기적 모니터링" in items[0].embedding_text
+
+
+def test_docx_groups_steps_with_precautions_within_section(tmp_path):
+    from docx import Document
+    doc = Document()
+    doc.add_heading("재설치", level=1)
+    doc.add_paragraph("서비스 종료", style="List Number")
+    doc.add_paragraph("주의: 백업 완료 확인")
+    doc.add_heading("복구", level=1)
+    doc.add_paragraph("이전 버전 복원")
+    path = tmp_path / "guide.docx"
+    doc.save(path)
+    items, report = parse_docx(path)
+    assert [item.text for item in items] == ["재설치\n서비스 종료\n주의: 백업 완료 확인", "복구\n이전 버전 복원"]
+    assert report["paragraphs_and_table_rows"] == 5
 
 
 def test_non_ast_code_is_not_duplicated(tmp_path):

@@ -18,6 +18,16 @@ REFERENCE_CONTEXT = re.compile(r"검색\s*(?:된\s*)?결과|인용|근거|문서
 LATEST = re.compile(r"최신\s*(?:등록\s*)?(?:문서|자료|파일)|(?:가장|제일)\s*(?:최신|최근)(?![\w-])")
 YEAR_IN_HISTORY = re.compile(r"(?<!\d)(\d{4})(?:\s*년|[-./]\d{1,2}[-./])")
 YEAR_REPLY = re.compile(r"(\d{4})\s*(?:년\s*(?:이야|이에요|입니다|이요|기준)?\s*)?[.!]?")
+GLOBAL_SEARCH = re.compile(
+    r"^\s*(?:(?:이번에는|다시)\s+)?전체\s*"
+    r"(?:(?:등록\s*)?(?:문서|자료|파일)\s*(?:에서|중|[을를]?\s*대상(?:으로)?)|(?=검색))"
+)
+GLOBAL_RETRY = re.compile(
+    r"\s*(?:다시\s*|한\s*번\s*)*"
+    r"(?:(?:재\s*검색|검색|조회|찾아(?:\s*봐)?)(?:\s*(?:을|를))?"
+    r"(?:\s*(?:해\s*)?(?:줘(?:요)?|주세요|주실래요|주실\s*수\s*있나요|부탁(?:해요|합니다)?|할래|해))?)"
+    r"[\s.!?？。]*"
+)
 
 
 @dataclass(frozen=True)
@@ -28,6 +38,15 @@ class FollowupScope:
     latest: bool = False
     clarification: str = ""
     needs_year: bool = False
+
+
+def requests_global_search(query: str) -> bool:
+    return bool(GLOBAL_SEARCH.search(query))
+
+
+def requests_global_retry(query: str) -> bool:
+    prefix = GLOBAL_SEARCH.match(query)
+    return bool(prefix and GLOBAL_RETRY.fullmatch(query[prefix.end():]))
 
 
 def parse_followup_scope(

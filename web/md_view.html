@@ -6,7 +6,7 @@
     <meta name="color-scheme" content="light" />
     <title>문서 미리보기</title>
     <link rel="stylesheet" href="assets/workspace-navigation.css" />
-    <link rel="stylesheet" href="assets/md-view.css?v=20261208-theme" />
+    <link rel="stylesheet" href="assets/md-view.css?v=20261211-mermaid" />
   </head>
   <body class="md-view-page" data-workspace-fetch-user>
     <header class="topbar">
@@ -67,6 +67,7 @@
     </main>
 
     <script src="assets/workspace-navigation.js"></script>
+    <script src="assets/md-view-mermaid.js"></script>
     <script>
       const params = new URLSearchParams(window.location.search);
       const assetId = params.get("asset_id") || "";
@@ -233,6 +234,7 @@
           content.hidden = false;
           actions.hidden = false;
           buildTableOfContents();
+          window.renderMarkdownDiagrams?.(content);
         } catch (error) {
           showError(error.message || "문서 조회 중 오류가 발생했습니다.");
         }

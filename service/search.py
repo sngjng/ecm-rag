@@ -675,6 +675,7 @@ def search(
     exclude_asset_id: UUID | None = None,
     scoped_version_ids: list[UUID] | None = None,
     document_lookup: DocumentLookupRequest | None = None,
+    compare_documents: bool = False,
 ) -> list[dict]:
     """검색 후보를 생성·융합하고 화면/LLM이 사용할 근거 메타데이터를 반환한다."""
     if scoped_version_ids == []:
@@ -756,6 +757,14 @@ def search(
         query, ranked, by_id, limit, settings
     )
     selected = ranked[:limit]
+    if compare_documents and document_version_id is None and len(selected) >= 2:
+        # 가까운 후보에서 두 번째 문서의 근거를 한 자리 확보한다.
+        first_asset = by_id[selected[0]]["asset_id"]
+        if all(by_id[key]["asset_id"] == first_asset for key in selected):
+            alternative = next((key for key in ranked[limit:2 * limit]
+                                if by_id[key]["asset_id"] != first_asset), None)
+            if alternative is not None:
+                selected[-1] = alternative
 
     neighbors: dict[str, str] = {}
     if retrieval.expand_neighbors and selected and document_lookup is None:

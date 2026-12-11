@@ -1357,3 +1357,9 @@ web/search.html 또는 내부 업무 시스템
 - [`LOCAL_PC_TEST_ENV_SETUP.md`](LOCAL_PC_TEST_ENV_SETUP.md): Windows/WSL 재현 절차
 - [`PODMAN_POSTGRESQL_PGVECTOR_SETUP.md`](PODMAN_POSTGRESQL_PGVECTOR_SETUP.md): 애플리케이션 수정 없는 Rocky Linux 9 폐쇄망 Podman 신규 DB 구축
 - [`WORKLOG_PGVECTOR.md`](WORKLOG_PGVECTOR.md): PostgreSQL/pgvector 전환 작업 기록
+
+## 문서조회 답변 품질 점검
+
+API 로그에서 `chat clarification reason=`을 찾으면 모델이 직접 답했는지, 확인 질문을 표시했는지, 선택지를 검증하지 못했는지 확인할 수 있습니다. 질문별 정답 문서 순위 및 실제 답변은 [품질 평가 가이드](evaluation/DOCUMENT_QA.md)에 따라 별도 프로세스로 측정합니다. 실행 중에는 해당 실행 디렉터리의 `report.jsonl`, 종료 후에는 `report.json`을 확인하세요.
+
+답변 근거 배분은 API 재기동 후 기존 색인에도 적용됩니다. Word 문단 묶음과 텍스트 장애사례의 여러 줄 조치 반영은 워커 재기동 후 신규 업로드 또는 해당 문서 재처리부터 적용됩니다. 처리 보고서의 `embedding_input_chunks`와 `embedding_truncated_chunks`로 임베딩 입력 길이 제한의 영향을 확인할 수 있습니다.

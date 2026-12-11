@@ -172,6 +172,7 @@ def test_followup_limits_search_to_requested_previous_versions():
         graph_rag=SimpleNamespace(enabled=False),
     )
     for query, pending_query, expected in [
+        ("그 전에 확인할 항목은?", None, version_ids[:3]),
         ("2025년 이후 등록된 최신문서만 검색해줘", None, [version_ids[2]]),
         ("2025년 3월 15일 이후 등록된 문서만", None, version_ids[1:3]),
         ("가장 최신 문서만", None, [version_ids[2]]),
@@ -196,6 +197,43 @@ def test_followup_limits_search_to_requested_previous_versions():
         assert response["search_scope"]["documents"][0]["title"] == registrations[expected[0]]["title"]
 
 
+def test_verified_followup_keeps_previous_versions_until_global_search_is_requested():
+    version_id = uuid4()
+    settings = SimpleNamespace(
+        models=SimpleNamespace(llm=SimpleNamespace(context_top_k=8)),
+        retrieval=SimpleNamespace(approved_versions_only=True),
+    )
+    registration = {
+        "version_id": version_id, "title": "운영 매뉴얼", "source_filename": "guide.txt",
+        "registered_date": date(2026, 11, 30), "lifecycle_status": "approved",
+    }
+    for query, expected in [
+        ("그 전에 확인할 항목은?", [version_id]),
+        ("전체 등록 문서에서 재기동 절차를 비교해줘", None),
+    ]:
+        with (
+            patch("service.answering.get_settings", return_value=settings),
+            patch("service.answering.get_version_registrations", return_value={version_id: registration}) as lookup,
+            patch("service.answering.search", return_value=[]) as retrieve,
+        ):
+            response = answer_documents(ChatRequest(
+                query=query, conversational_search=True, suggested_search_query="재기동 절차",
+                previous_results=[{"number": 1, "version_id": version_id}],
+                preferred_asset_ids=[uuid4()],
+            ))
+        retrieve.assert_called_once()
+        assert retrieve.call_args.kwargs.get("scoped_version_ids") == expected
+        assert response["generation_status"] == "out_of_scope"
+        if expected:
+            lookup.assert_called_once_with(expected)
+            assert response["search_scope"]["documents"][0]["version_id"] == version_id
+            assert response["results"] == []
+        else:
+            lookup.assert_not_called()
+            assert retrieve.call_args.kwargs["preferred_asset_ids"] == []
+            assert response["search_scope"]["criteria"] == ["전체 등록 문서"]
+
+
 def test_followup_asks_for_year_or_valid_citation_without_searching():
     settings = SimpleNamespace(models=SimpleNamespace(llm=SimpleNamespace(context_top_k=8)))
     for query in ("3월 15일 이후 등록된 문서만", "검색 결과 중 9번 문서만"):
@@ -213,6 +251,75 @@ def test_followup_asks_for_year_or_valid_citation_without_searching():
         assert response.get("pending_scope_query") == (query if query.startswith("3월") else None)
         retrieve.assert_not_called()
         generate.assert_not_called()
+
+
+def test_global_retry_reuses_last_resolved_question_and_drops_document_filter():
+    original = "DB 서버 재기동 전에 확인할 항목은?"
+    settings = SimpleNamespace(
+        models=SimpleNamespace(llm=SimpleNamespace(context_top_k=8)),
+        graph_rag=SimpleNamespace(enabled=False),
+    )
+    request = ChatRequest(
+        query="전체문서에서 다시 검색해줘", conversational_search=True,
+        document_version_id=uuid4(), preferred_asset_ids=[uuid4()],
+        previous_results=[{"number": 1, "version_id": uuid4()}],
+        history=[
+            {"role": "user", "content": "DB 서버 운영 매뉴얼을 찾아줘"},
+            {"role": "user", "content": "그 전에 확인할 항목은?", "interpreted_query": original},
+            {"role": "assistant", "content": "스케줄러 오류 조치 순서를 확인하세요."},
+            {"role": "user", "content": "전체 문서에서 다시 검색해줘", "interpreted_query": "스케줄러 오류"},
+        ],
+    )
+    with (
+        patch("service.answering.get_settings", return_value=settings),
+        patch("service.answering.search", return_value=[{"version_id": uuid4()}]) as retrieve,
+        patch("service.answering.generate_answer", return_value="실행 중인 배치를 확인하세요 [1].") as generate,
+    ):
+        response = answer_documents(request)
+    retrieve.assert_called_once()
+    assert retrieve.call_args.args == (original,)
+    assert retrieve.call_args.kwargs["document_version_id"] is None
+    assert retrieve.call_args.kwargs["preferred_asset_ids"] == []
+    assert retrieve.call_args.kwargs.get("scoped_version_ids") is None
+    generate.assert_called_once()
+    assert generate.call_args.args[0] == original
+    assert generate.call_args.args[2] == []
+    assert response["search_intent"]["query"] == original
+    assert response["search_scope"] == {"criteria": ["전체 등록 문서"], "mode": "global_retry"}
+
+
+def test_explicit_global_retry_bypasses_selected_version_and_previous_results():
+    settings = SimpleNamespace(models=SimpleNamespace(llm=SimpleNamespace(context_top_k=8)))
+    with (
+        patch("service.answering.get_settings", return_value=settings),
+        patch("service.answering.search", return_value=[]) as retrieve,
+        patch("service.answering.get_version_registrations") as registration_lookup,
+    ):
+        response = answer_documents(ChatRequest(
+            query="이 질문 다시 검색", conversational_search=True, retry_all_documents=True,
+            document_version_id=uuid4(), previous_results=[{"number": 1, "version_id": uuid4()}],
+            preferred_asset_ids=[uuid4()],
+            history=[{"role": "user", "content": "재기동 전 확인 항목은?"}],
+        ))
+    retrieve.assert_called_once()
+    assert retrieve.call_args.args == ("재기동 전 확인 항목은?",)
+    assert retrieve.call_args.kwargs["document_version_id"] is None
+    assert retrieve.call_args.kwargs.get("scoped_version_ids") is None
+    assert retrieve.call_args.kwargs["preferred_asset_ids"] == []
+    registration_lookup.assert_not_called()
+    assert response["search_scope"]["mode"] == "global_retry"
+
+
+def test_global_retry_without_previous_question_asks_what_to_search():
+    with (
+        patch("service.answering.get_settings", return_value=SimpleNamespace(models=SimpleNamespace(llm=object()))),
+        patch("service.answering.search") as retrieve,
+        patch("service.answering.generate_answer") as generate,
+    ):
+        response = answer_documents(ChatRequest(query="전체 문서에서 다시 검색해줘", conversational_search=True))
+    assert response["generation_status"] == "clarification_required"
+    retrieve.assert_not_called()
+    generate.assert_not_called()
 
 
 class AnswerNoticeTests(unittest.TestCase):
@@ -347,3 +454,31 @@ class AnswerNoticeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+def test_ambiguous_procedure_then_free_text_keeps_document_version():
+    version = uuid4()
+    settings = SimpleNamespace(models=SimpleNamespace(llm=SimpleNamespace(context_top_k=8)),
+                               graph_rag=SimpleNamespace(enabled=False))
+    original = "재설치 시 유의사항은?"
+    source = {"version_id": version, "content": "API 서버는 배포 설정 확인. 워커는 실행 작업 확인."}
+    with (
+        patch("service.answering.get_settings", return_value=settings),
+        patch("service.answering.search", return_value=[source]) as retrieve,
+        patch("service.answering.generate_answer", side_effect=[
+            '{"clarify":"어느 구성요소를 재설치하시나요?","choices":["API 서버","워커"]}',
+            "워커는 실행 작업을 확인하세요 [1].",
+        ]) as generate,
+    ):
+        first = answer_documents(ChatRequest(query=original, document_version_id=version, conversational_search=True))
+        assert first["generation_status"] == "clarification_required"
+        assert first["clarification_reason"] == "model_clarification_shown"
+        assert first["clarification"]["choices"] == ["API 서버", "워커"]
+        final = answer_documents(ChatRequest(query="야간 워커", document_version_id=first["clarification"]["version_id"],
+                                             clarification_original=first["clarification"]["original"], conversational_search=True))
+        combined = final["interpreted_query"]
+        assert original in combined and "야간 워커" in combined
+        assert final["search_intent"]["query"] == combined == retrieve.call_args.args[0]
+        assert retrieve.call_args.kwargs["document_version_id"] == version
+        assert generate.call_args.args[0] == combined
+        assert final["generation_status"] == "completed"
+        assert "재설치·재기동·재처리" in generate.call_args.kwargs["system_prompt"]

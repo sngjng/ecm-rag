@@ -303,16 +303,25 @@ def parse_docx(path: Path) -> tuple[list[Item], dict]:
     document = Document(path)
     items: list[Item] = []
     heading = ''
+    section_item = None
+    paragraph_count = 0
     for element in document.element.body.iterchildren():
         if element.tag == qn('w:p'):
             paragraph = Paragraph(element, document)
             value = paragraph.text.strip()
             if not value: continue
+            paragraph_count += 1
             if paragraph.style and paragraph.style.name.startswith('Heading'):
                 heading = value
-            items.append(Item(kind='text', text=(heading + '\n' if heading != value and heading else '') + value,
-                              metadata={'heading': heading}))
+                section_item = None
+            if section_item is not None and len(section_item.text) + len(value) + 1 <= 3000:
+                section_item.text += '\n' + value
+            else:
+                section_item = Item(kind='text', text=(heading + '\n' if heading != value and heading else '') + value,
+                                    metadata={'heading': heading})
+                items.append(section_item)
         elif element.tag == qn('w:tbl'):
+            section_item = None
             table_id = f'table:{len(items)}'
             table = Table(element, document)
             rows = [[cell.text.strip() for cell in row.cells] for row in table.rows]
@@ -324,7 +333,7 @@ def parse_docx(path: Path) -> tuple[list[Item], dict]:
                 items.append(Item(kind='table', text=f'{heading}\n{fact}',
                                   parent_id=table_id,
                                   metadata={'row': row_number, 'heading': heading}))
-    return items, {'paragraphs_and_table_rows': len(items)}
+    return items, {'paragraphs_and_table_rows': paragraph_count + sum(item.kind == 'table' for item in items)}
 
 
 def _xlsx_markdown_cell(value: str) -> str:
@@ -773,21 +782,18 @@ def parse_incident(path: Path) -> tuple[list[Item], dict]:
         if not block:
             continue
         fields: dict[str, str] = {}
+        search_lines = []
         for line in block.splitlines():
             match = re.match(r'^\s*([^:：]{1,40})\s*[:：]\s*(.+?)\s*$', line)
             if match and match.group(1).strip().lower() in INCIDENT_FIELDS:
                 key = INCIDENT_FIELDS[match.group(1).strip().lower()]
                 fields[key] = match.group(2).strip()
+                label = next(name for name, field in INCIDENT_FIELDS.items() if field == key)
+                line = f'{label}: {fields[key]}'
+            search_lines.append(line)
         if len(fields) >= 2:
             structured += 1
-            order = ('incident_id','system','product','version','symptom','cause','action','result')
-            labels = {
-                'incident_id':'장애번호', 'system':'시스템', 'product':'제품', 'version':'버전',
-                'symptom':'증상', 'cause':'원인', 'action':'조치', 'result':'결과',
-            }
-            embedding_text = '[장애]\n' + '\n'.join(
-                f'{labels[key]}: {fields[key]}' for key in order if fields.get(key)
-            )
+            embedding_text = '[장애]\n' + '\n'.join(search_lines)
             items.append(Item(
                 kind='incident', text=block, embedding_text=embedding_text,
                 identifier=fields.get('incident_id'), metadata={'incident': fields},

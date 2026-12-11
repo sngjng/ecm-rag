@@ -245,13 +245,17 @@ def process(job_id: str, worker_id: str) -> None:
                     total,
                 )
 
+            embedding_inputs = [item.embedding_text or item.text for item in items]
+            input_limit = settings.models.embedding.max_input_characters
             vectors = embed(
-                [item.embedding_text or item.text for item in items],
+                embedding_inputs,
                 progress=embedding_progress,
             )
             report.update({
                 "parser": report.get("parser", settings.solutions.document_parser),
                 "embedding_model": settings.models.embedding.model,
+                "embedding_input_chunks": len(embedding_inputs),
+                "embedding_truncated_chunks": sum(len(text) > input_limit for text in embedding_inputs),
                 "profile": settings.runtime.environment,
             })
             update_progress(

@@ -19,7 +19,7 @@ from service.config import get_settings
 from service.dependencies import authorize
 from service.document_diagram import build_summary_diagram
 from service.document_summary import summarize_document
-from service.followup_scope import parse_followup_scope
+from service.followup_scope import parse_followup_scope, requests_global_search
 from service.llm import LlmGenerationError, generate_answer
 from service.markdown_viewer import add_markdown_previews, render_markdown
 from service.repositories.assets import get_version, get_version_registrations, list_version_markdown_chunks
@@ -48,6 +48,7 @@ FOLLOWUP_QUESTIONS_PROMPT = (
 def _verified_questions(
     candidates: list[QuestionCandidate], *, document_version_id: UUID | None = None,
     preferred_asset_ids: list[UUID] | None = None,
+    previous_version_ids: list[UUID] | None = None,
 ) -> list[dict]:
     if not candidates:
         return []
@@ -55,6 +56,8 @@ def _verified_questions(
     verified = []
     for candidate in candidates:
         version_id = document_version_id or candidate.document_version_id
+        global_search = version_id is None and requests_global_search(candidate.text)
+        scoped_version_ids = previous_version_ids if version_id is None and not global_search else None
         class_reference = requested_class(candidate.text)
         queries = dict.fromkeys(filter(None, (candidate.text, candidate.search_hint if not class_reference else None)))
         for query in queries:
@@ -62,10 +65,14 @@ def _verified_questions(
                 if class_reference:
                     results = list_class_method_symbols(
                         class_reference, asset_type=None, system_name=None, vendor=None, product=None,
-                        include_obsolete=False, document_version_id=version_id, scoped_version_ids=None,
+                        include_obsolete=False, document_version_id=version_id, scoped_version_ids=scoped_version_ids,
                     )
                 else:
-                    results = search(query, limit=limit, document_version_id=version_id, preferred_asset_ids=preferred_asset_ids)
+                    results = search(
+                        query, limit=limit, document_version_id=version_id,
+                        preferred_asset_ids=None if global_search else preferred_asset_ids,
+                        scoped_version_ids=scoped_version_ids,
+                    )
             except (HTTPError, ValueError):
                 logger.info("Could not verify remaining suggested questions", exc_info=True)
                 return verified
@@ -130,6 +137,7 @@ def followup_questions(request: FollowupQuestionsRequest):
         questions = _verified_questions(
             _followup_candidates(request), document_version_id=request.document_version_id,
             preferred_asset_ids=request.preferred_asset_ids,
+            previous_version_ids=list(dict.fromkeys(result.version_id for result in request.previous_results)) or None,
         )
         return {"questions": [question["text"] for question in questions], "verified_questions": questions}
     finally:
@@ -144,9 +152,12 @@ def chat(request: ChatRequest):
     ``generation_status``를 이용해 답변 장애와 검색 성공을 구분할 수 있다.
     """
     response = answer_documents(request)
+    if reason := response.get("clarification_reason"):
+        logger.info("chat clarification reason=%s status=%s results=%d",
+                    reason, response["generation_status"], len(response["results"]))
     results = response["results"]
     scope = response.get("search_scope")
-    selected_version = request.document_version_id if scope is not None else None
+    selected_version = request.document_version_id if scope is not None and scope.get("mode") != "global_retry" else None
     registrations = _add_registrations(results, selected_version=selected_version)
     if selected_version and (selected := registrations.get(selected_version)):
         # 근거가 없는 응답에서도 검색 권한이 있는 선택 문서의 이름을 보여준다.

@@ -194,6 +194,7 @@ class ChatHistoryMessage(BaseModel):
 
     role: Literal["user", "assistant"]
     content: str = Field(min_length=1, max_length=4000)
+    interpreted_query: str | None = Field(default=None, max_length=1000)
 
 
 class PreviousSearchResult(BaseModel):
@@ -212,6 +213,7 @@ class FollowupQuestionsRequest(BaseModel):
     sources: list[FollowupQuestionSource] = Field(default_factory=list, max_length=4)
     document_version_id: UUID | None = None
     preferred_asset_ids: list[UUID] = Field(default_factory=list, max_length=5)
+    previous_results: list[PreviousSearchResult] = Field(default_factory=list, max_length=200)
 
 
 class QuestionCandidate(BaseModel):
@@ -227,17 +229,26 @@ class QuestionVerificationRequest(BaseModel):
 class ChatRequest(SearchRequest):
     """문서 검색과 근거 기반 답변 생성을 한 번에 요청한다."""
 
+    query: str = Field(min_length=1, max_length=2000)
+
+    @model_validator(mode="after")
+    def validate_question_length(self):
+        if len(self.query.strip()) < (1 if self.clarification_original else 2):
+            raise ValueError("질문 또는 확인 답변을 입력해 주세요.")
+        return self
+
     history: list[ChatHistoryMessage] = Field(default_factory=list, max_length=10)
-    # 대화형 후속 질문에서 직전 답변의 문서를 우선 검색한다. 하드 필터가 아니므로
-    # 새 주제가 명확하면 전체 문서 검색 결과가 계속 상위에 올 수 있다.
+    # 버전 범위가 없는 요청에 적용하는 문서 우선순위다.
     preferred_asset_ids: list[UUID] = Field(default_factory=list, max_length=5)
     previous_results: list[PreviousSearchResult] = Field(default_factory=list, max_length=200)
     pending_scope_query: str | None = Field(default=None, max_length=4000)
+    clarification_original: str | None = Field(default=None, min_length=1, max_length=4000)
     document_version_id: UUID | None = None
     include_related_documents: bool = False
     # 문서 조회 화면에서만 true로 요청한다. 관계형 내용이 아니면 diagram은 null이다.
     include_diagram: bool = False
     conversational_search: bool = False
+    retry_all_documents: bool = False
     suggested_search_query: Annotated[str, StringConstraints(min_length=2, max_length=500, strip_whitespace=True)] | None = None
 
 

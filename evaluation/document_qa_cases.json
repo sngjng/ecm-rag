@@ -1,0 +1,122 @@
+[
+  {
+    "id": "Q01",
+    "question": "대화 이력은 어디에 며칠 보관하나요?",
+    "document": "USER_GUIDE.md",
+    "sentence": "이력은 브라우저에 저장되고 마지막 저장부터 7일 뒤 만료됩니다."
+  },
+  {
+    "id": "Q02",
+    "question": "파일 해시가 같은데 새 버전으로 등록할 수 있나요?",
+    "document": "USER_GUIDE.md",
+    "sentence": "내용 해시가 동일한 파일은 새 버전으로 등록할 수 없습니다."
+  },
+  {
+    "id": "Q03",
+    "question": "기본 업로드 파일 크기 제한은 얼마인가요?",
+    "document": "USER_GUIDE.md",
+    "sentence": "기본 파일 한도는 10MiB입니다."
+  },
+  {
+    "id": "Q04",
+    "question": "유사 업로드 후보를 찾을 때 자산유형도 같아야 하나요?",
+    "document": "USER_GUIDE.md",
+    "sentence": "업로드 후보는 자산유형과 관계없이 비교합니다."
+  },
+  {
+    "id": "Q05",
+    "question": "문서관리 통합검색에 몇 개까지 단서를 입력할 수 있나요?",
+    "document": "USER_GUIDE.md",
+    "sentence": "로 구분해 최대 4개까지 입력할 수 있고"
+  },
+  {
+    "id": "Q06",
+    "question": "CI 로고를 누르면 어디로 이동하나요?",
+    "document": "USER_GUIDE.md",
+    "sentence": "CI 로고를 누르면 역할에 맞는 첫 화면으로 이동합니다."
+  },
+  {
+    "id": "Q07",
+    "question": "문서 질의 시 PostgreSQL에서는 어떤 검색 방식을 결합하나요?",
+    "document": "USER_GUIDE.md",
+    "sentence": "질문 시에는 API가 PostgreSQL의 키워드·식별자·벡터 검색 결과를 결합해 LLM에 전달합니다."
+  },
+  {
+    "id": "Q08",
+    "question": "일반 후속 질문은 어느 버전에서 검색하나요?",
+    "document": "USER_GUIDE.md",
+    "sentence": "후속 질문은 직전 검색 결과에 나온 문서 버전 안에서 검색합니다."
+  },
+  {
+    "id": "Q09",
+    "question": "삭제한 자산을 복구하면 취소된 작업도 다시 실행하나요?",
+    "document": "SCREEN_API_WORKFLOW.md",
+    "sentence": "취소 작업은 자동 재시도하지 않음"
+  },
+  {
+    "id": "Q10",
+    "question": "관리자가 권한을 바꾸면 기존 세션은 어떻게 되나요?",
+    "document": "SCREEN_API_WORKFLOW.md",
+    "sentence": "대상 사원의 기존 세션 폐기"
+  },
+  {
+    "id": "Q11",
+    "question": "실패 작업을 재시도하면 시도 횟수와 상태가 어떻게 바뀌나요?",
+    "document": "SCREEN_API_WORKFLOW.md",
+    "sentence": "attempts를 초기화하고 queued 전환"
+  },
+  {
+    "id": "Q12",
+    "question": "자산을 논리 삭제하면 청크와 버전은 어떻게 되나요?",
+    "document": "SCREEN_API_WORKFLOW.md",
+    "sentence": "Version과 청크는 보존"
+  },
+  {
+    "id": "Q13",
+    "question": "청크 본문을 편집하면 벡터는 어떻게 되나요?",
+    "document": "SCREEN_API_WORKFLOW.md",
+    "sentence": "본문 수정 시 vector 재생성"
+  },
+  {
+    "id": "Q14",
+    "question": "대형 JAR 비교 창을 닫으면 진행 중이던 작업은 중단되나요?",
+    "document": "SCREEN_API_WORKFLOW.md",
+    "sentence": "창을 닫아도 서버 작업은 계속되며, 같은 버전 쌍으로 다시 요청하면 저장된 결과를 확인할 수 있습니다."
+  },
+  {
+    "id": "Q15",
+    "question": "보존된 Markdown이 없으면 변환 문서는 어떻게 다운로드되나요?",
+    "document": "SCREEN_API_WORKFLOW.md",
+    "sentence": "보존 MD 우선, 없으면 저장 청크로 생성"
+  },
+  {
+    "id": "Q16",
+    "question": "업로드 원본 경로를 옮긴 뒤 DB 재시작이나 재색인이 필요한가요?",
+    "document": "OPERATIONS_MANUAL.md",
+    "sentence": "DB 자체 재시작과 벡터 재색인은 필요 없습니다."
+  },
+  {
+    "id": "Q17",
+    "question": "원본 파일 경로를 옮기기 전에 어떤 준비를 해야 하나요?",
+    "document": "OPERATIONS_MANUAL.md",
+    "sentence": "API와 Worker를 중지하고 운영 DB를 백업한 뒤 기존 원본을 새 위치로 복사합니다."
+  },
+  {
+    "id": "Q18",
+    "question": "DRM 외부 명령이 성공했는지 출력 파일로 어떻게 판단하나요?",
+    "document": "OPERATIONS_MANUAL.md",
+    "sentence": "출력 파일이 존재하고 크기가 0보다 큼"
+  },
+  {
+    "id": "Q19",
+    "question": "복호화 평문이 저장될 때 백업에는 어떤 보호가 필요한가요?",
+    "document": "OPERATIONS_MANUAL.md",
+    "sentence": "저장소 접근권한과 백업 암호화 필요"
+  },
+  {
+    "id": "Q20",
+    "question": "외부 명령의 디버그 로그는 어디로 출력해야 하나요?",
+    "document": "OPERATIONS_MANUAL.md",
+    "sentence": "디버그 로그는 stderr 사용"
+  }
+]

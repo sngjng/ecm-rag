@@ -39,6 +39,19 @@ def test_format_context_numbers_sources_and_honors_character_limit():
     assert len(context) <= 200
 
 
+def test_restart_precaution_survives_long_earlier_evidence():
+    results = [
+        {"content": "재기동 절차 " * 300, "neighbor_context": ["주변 내용 " * 200]},
+        {"content": "재기동 전 배치 종료를 확인한다."},
+    ]
+    context = _format_context(results, 400)
+    assert results[1]["content"] in context
+    assert "주변 내용" not in context
+    assert len(context) <= 400
+    results[0]["neighbor_context"] = [results[1]["content"]]
+    assert _format_context(results, None).count(results[1]["content"]) == 1
+
+
 def test_message_budget_limits_code_context_and_recent_history_for_8k_model():
     settings = SimpleNamespace(
         context_window_tokens=8192,

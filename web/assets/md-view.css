@@ -232,6 +232,20 @@ body.md-view-page.workspace-shell > .topbar > .topbar__inner {
 }
 .md-view-page .markdown-body pre code { padding: 0; background: transparent; overflow-wrap: normal; }
 
+.md-view-page .markdown-diagram { margin: 0 0 1.05rem; }
+.md-view-page .markdown-diagram__frame {
+  display: block;
+  width: 100%;
+  min-height: 140px;
+  max-height: 75vh;
+  border: 1px solid var(--md-line);
+  border-radius: 8px;
+  background: #fff;
+}
+.md-view-page .markdown-diagram__source { margin-top: 8px; }
+.md-view-page .markdown-diagram__source summary { cursor: pointer; color: var(--md-link); }
+.md-view-page .markdown-diagram__source pre { margin-top: 8px; }
+
 .md-view-page .markdown-body table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; }
 .md-view-page .markdown-body :is(th, td) {
   min-width: 7em;

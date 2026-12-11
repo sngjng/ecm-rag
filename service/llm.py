@@ -64,10 +64,10 @@ def _chat_completions_url(base_url: str) -> str:
 def _format_context(results: list[dict[str, Any]], max_characters: int | None) -> str:
     """검색 결과를 출처 번호가 붙은 제한된 LLM 문맥으로 변환한다."""
     blocks: list[str] = []
-    used = 0
     weights = [item.get("context_weight", 3 if item.get("source_role") == "primary" else 1) for item in results]
-    balance_sources = any(item.get("source_role") == "related" or "context_weight" in item for item in results)
-    remaining_weight = sum(weights)
+    separator = "\n\n---\n\n"
+    minimum_used = 0
+    minimum_sizes = []
     for index, result in enumerate(results, start=1):
         page = result.get("page_start")
         if page and result.get("page_end") and result["page_end"] != page:
@@ -83,21 +83,53 @@ def _format_context(results: list[dict[str, Any]], max_characters: int | None) -
         )
         if role := result.get("source_role"):
             header += "근거 구분: 참고 문서\n" if role == "related" else "근거 구분: 선택 문서\n"
-        body_parts = [str(result.get("content") or "")]
-        body_parts.extend(str(item) for item in result.get("neighbor_context") or [])
-        block = header + "본문:\n" + "\n".join(body_parts).strip()
-        if max_characters is not None:
-            remaining = max_characters - used
-            if remaining <= 0:
-                break
-            if balance_sources:
-                weight = weights[index - 1]
-                remaining = remaining * weight // remaining_weight
-                remaining_weight -= weight
-            block = block[:remaining]
-        blocks.append(block)
-        used += len(block)
-    return "\n\n---\n\n".join(blocks)
+        metadata = result.get("metadata") or {}
+        heading = result.get("heading_path") or metadata.get("heading_path") or metadata.get("heading")
+        if isinstance(heading, list):
+            heading = " > ".join(map(str, heading))
+        if heading:
+            header += f"절: {heading}\n"
+        if sheet := metadata.get("sheet_name"):
+            header += f"시트: {sheet}\n"
+        header += "본문:\n"
+        content = str(result.get("content") or "").strip()
+        minimum = len(header) + min(80, len(content))
+        minimum_used += minimum + (len(separator) if blocks else 0)
+        if max_characters is not None and blocks and minimum_used > max_characters:
+            break
+        blocks.append(header + content)
+        minimum_sizes.append(minimum)
+    budget = sum(map(len, blocks)) if max_characters is None else max(
+        0, max_characters - len(separator) * max(0, len(blocks) - 1)
+    )
+    if sum(map(len, blocks)) > budget:
+        sizes = [min(size, budget) for size in minimum_sizes]
+        budget -= sum(sizes)
+        while budget:
+            pending = [i for i, block in enumerate(blocks) if sizes[i] < len(block)]
+            total_weight = sum(weights[i] for i in pending)
+            available = budget
+            for i in pending:
+                share = max(1, available * weights[i] // total_weight)
+                take = min(budget, share, len(blocks[i]) - sizes[i])
+                sizes[i] += take
+                budget -= take
+        return separator.join(block[:size] for block, size in zip(blocks, sizes) if size)
+
+    remaining = None if max_characters is None else budget - sum(map(len, blocks))
+    seen = {str(item.get("content") or "").strip() for item in results}
+    for i, result in enumerate(results[:len(blocks)]):
+        for neighbor in result.get("neighbor_context") or []:
+            text = str(neighbor).strip()
+            if not text or text in seen:
+                continue
+            seen.add(text)
+            addition = "\n" + text
+            if remaining is not None:
+                addition = addition[:remaining]
+                remaining -= len(addition)
+            blocks[i] += addition
+    return separator.join(blocks)
 
 
 def _select_recent_history(
